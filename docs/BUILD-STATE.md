@@ -4,8 +4,8 @@
 Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
-**Current phase:** none started. Next action: Session 0 (Foundation) — see
-`docs/BUILD-PLAN.md` §3.2 for the brief.
+**Git:** repository initialised; baseline commit `cdda102` contains v1.0 plus the v1.2 docs.
+**Current phase:** none started. Phase 0 brief is written at `docs/phases/P0-foundation.md`.
 
 ---
 
@@ -48,6 +48,8 @@ Changing a frozen contract requires a line in "Decisions" below and a note in th
 | 2026-12-09 | Keep `@nestjs/schedule`; do not adopt pg-boss | No FR or acceptance criterion tests durability |
 | 2026-12-09 | Telegram long-poll for the demo, webhook also implemented | No public tunnel during recording |
 | 2026-12-09 | Add `StockSnapshot(productId, date, onHand)` | FR-3 censoring and FR-46 backtest need opening stock; not in the SRS's own model |
+| 2026-12-09 | Keep `Float` for money; do **not** move to `Decimal` | Three-way match compares inside a 0.5% tolerance, so float error is irrelevant; a migration would touch every service, schema and prompt for no acceptance gain |
+| 2026-12-09 | Reset the demo database rather than write a data migration | `SalesRecord.storeId` is required; the demo data is regenerable and `docker compose down -v` is cheaper and safer |
 
 ---
 
@@ -59,6 +61,6 @@ None. The repo is at the v1.0 baseline.
 
 ## Next session's first action
 
-Write `docs/phases/P0-foundation.md` from the template, then start with the schema diff:
-`Store`, `StockLevel`, `StockSnapshot`, `SupplierProduct`, then the `writeStock()` helper and the
-seed dual-write.
+Open `docs/phases/P0-foundation.md` and work top to bottom. Start with the Prisma models
+(`Store`, `StockLevel`, `StockSnapshot`, `SupplierProduct`), then `apps/api/src/common/stock.ts`,
+then the three call sites, then the seed. Run `./scripts/verify.sh fast` before touching the seed.
