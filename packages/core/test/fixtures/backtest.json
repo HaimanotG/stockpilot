@@ -1,0 +1,51 @@
+{
+  "$comment": "Hand-computed from SRS §10.9. Replay rules (both policies): an order is decided at the start of a day from stock position P = onHand + onOrder; arrivals land at the start of day (order day + actual lead); sales are filled at the end of the day and anything unfilled is a lost sale (no backorders). Average inventory value is the mean of daily opening stock × unitCost. Demand is constant, so censoring changes nothing here.",
+  "product": {
+    "sku": "BT-01",
+    "name": "Sourdough Loaf 800g",
+    "unitCost": 5,
+    "unitPrice": 9,
+    "packSize": 10,
+    "moq": 0,
+    "startStock": 100,
+    "leadTimeDays": 3,
+    "sigmaLeadDays": 0,
+    "demandPerDay": 10
+  },
+  "days": 30,
+  "policy": {
+    "reviewPeriodDays": 7,
+    "abcClass": "A",
+    "z": 2.05,
+    "sigmaDemand": 0
+  },
+  "baseline": {
+    "triggerCoverDays": 7,
+    "orderCoverDays": 14
+  },
+  "expected": {
+    "engine": {
+      "fillRate": 1.0,
+      "stockoutDays": 0,
+      "orders": [
+        { "day": 7, "qty": 70, "arrivalDay": 10 },
+        { "day": 14, "qty": 70, "arrivalDay": 17 },
+        { "day": 21, "qty": 70, "arrivalDay": 24 },
+        { "day": 28, "qty": 70, "arrivalDay": 31 }
+      ],
+      "averageInventoryValue": 230.0
+    },
+    "baseline": {
+      "fillRate": 1.0,
+      "stockoutDays": 0,
+      "orders": [
+        { "day": 3, "qty": 140, "arrivalDay": 6 },
+        { "day": 17, "qty": 140, "arrivalDay": 20 }
+      ],
+      "averageInventoryValue": 568.33
+    },
+    "capitalFreed": 338.33,
+    "revenueProtected": 0,
+    "note": "s = d·L̂ + SS = 10·3 + 0 = 30; S = s + d·R = 30 + 70 = 100; q = roundUpToPack(max(S − P, MOQ), 10). Engine order at day 7 uses P = 30. The last order arrives beyond the 30-day window and is still counted as onOrder, so it does not affect the replay."
+  }
+}

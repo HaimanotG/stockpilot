@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { hashSync } from 'bcryptjs';
 import { addDays, analyzePortfolio, type Policy, type ProductSnapshot } from '@stockpilot/core';
 import { templateDailyReport } from '../src/ai/prompts';
+import { checkStockConsistency, writeStock } from '../src/common/stock';
 import '../src/config/env';
 
 const prisma = new PrismaClient();
@@ -200,6 +201,163 @@ function roundPrice(value: number): number {
 }
 
 // ---------------------------------------------------------------------------
+// Stock walk
+//
+// Sales were generated as *demand*, ignoring stock. A store cannot sell what it
+// does not have, so this walk replays the 90 days against a replenishment
+// schedule and produces the three things the v1.2 engine needs and the old seed
+// could not express:
+//
+//   - opening stock per day (StockSnapshot) — required by demand censoring
+//     (SRS §10.1, FR-3) and by the backtest (FR-46);
+//   - *censored* sales quantities, so a zero-stock day is visible as lost
+//     demand rather than as an ordinary quiet day;
+//   - observed deliveries (SupplierDelivery), the measurements behind learned
+//     lead times and supplier scorecards (FR-26, FR-27).
+//
+// It also plants the anomalies Phase 7 must detect, and deliberately drives a
+// handful of fast movers to zero so the censoring path has real data.
+// ---------------------------------------------------------------------------
+
+interface WalkDay {
+  date: string;
+  onHand: number;
+  onOrder: number;
+}
+
+interface WalkReceipt {
+  date: string;
+  quantity: number;
+  promisedDays: number;
+  actualDays: number;
+  fillRate: number;
+}
+
+interface WalkResult {
+  snapshots: WalkDay[];
+  receipts: WalkReceipt[];
+  sales: Map<string, { quantity: number; revenue: number }>;
+  closing: number;
+  zeroDays: number;
+}
+
+interface WalkInput {
+  sales: Array<{ date: string; quantity: number; revenue: number }>;
+  velocity: number;
+  unitPrice: number;
+  packSize: number;
+  moq: number;
+  leadTimeDays: number;
+  reliability: number;
+  isDead: boolean;
+  /** Day indices [start, end] where stock is driven to zero and demand is spiked. */
+  stressWindows: Array<[number, number]>;
+  /** Day indices where demand is suppressed while stock is held (FR-31 anomaly). */
+  silentWindows: Array<[number, number]>;
+  /** One day where stock rises with no receipt (FR-31 anomaly). */
+  jumpDay: number | null;
+}
+
+function walkStock(input: WalkInput): WalkResult {
+  const { packSize: pack, moq, leadTimeDays: lead, sales } = input;
+  const days = sales.map((sale) => sale.date);
+  const saleByDate = new Map(sales.map((sale) => [sale.date, sale]));
+  const salesOut = new Map<string, { quantity: number; revenue: number }>();
+  const snapshots: WalkDay[] = [];
+  const receipts: WalkReceipt[] = [];
+  const pending: Array<{ day: number; qty: number; promised: number; actual: number; fill: number }> = [];
+
+  const stressed = input.stressWindows.length > 0;
+  const startCover = stressed
+    ? 0.6
+    : input.isDead
+      ? 45 + rand() * 45
+      : input.velocity > 20
+        ? 8 + rand() * 10
+        : 14 + rand() * 20;
+  let onHand = Math.round((input.velocity * startCover) / pack) * pack;
+
+  for (let day = 0; day < days.length; day++) {
+    const date = days[day];
+    const inStress = input.stressWindows.some(([start, end]) => day >= start && day <= end);
+
+    // Arrivals scheduled for today. A stressed window receives nothing: that is
+    // what turns a normal week into a stockout.
+    for (let index = pending.length - 1; index >= 0; index--) {
+      const arrival = pending[index];
+      if (arrival.day !== day) continue;
+      if (!inStress) {
+        const quantity = Math.round((arrival.qty * arrival.fill) / pack) * pack;
+        onHand += quantity;
+        receipts.push({
+          date,
+          quantity,
+          promisedDays: arrival.promised,
+          actualDays: arrival.actual,
+          fillRate: arrival.fill,
+        });
+      }
+      pending.splice(index, 1);
+    }
+
+    // Opening stock was lower than the model thought (shrinkage). Recorded on the
+    // snapshot itself so the walk stays internally consistent.
+    if (input.stressWindows.some(([start]) => start === day)) {
+      onHand = Math.min(onHand, Math.round(input.velocity * 0.4));
+    }
+
+    if (input.jumpDay === day) onHand += 40; // FR-31: stock appears with no receipt
+
+    const opening = Math.max(0, Math.round(onHand));
+    snapshots.push({ date, onHand: opening, onOrder: 0 });
+
+    const sale = saleByDate.get(date);
+    const silent = input.silentWindows.some(([start, end]) => day >= start && day <= end);
+    let demand = sale?.quantity ?? 0;
+    if (silent) demand = 0;
+    if (inStress) demand = Math.round(input.velocity * 3);
+
+    const sold = Math.min(demand, onHand);
+    onHand -= sold;
+
+    const unitRevenue =
+      sale && sale.quantity > 0 ? sale.revenue / sale.quantity : input.unitPrice;
+    salesOut.set(date, {
+      quantity: Math.max(0, sold),
+      revenue: Number((Math.max(0, sold) * unitRevenue).toFixed(2)),
+    });
+
+    // Reorder when cover drops below lead time plus review buffer. One open
+    // arrival at a time keeps the schedule honest.
+    const cover = input.velocity > 0 ? onHand / input.velocity : 99;
+    const alreadyPending = pending.some((arrival) => arrival.day > day);
+    if (!inStress && !alreadyPending && cover < lead + 5) {
+      const chronicDelay = input.reliability < 0.9 ? randInt(2, 5) : 0;
+      const actual = Math.max(1, Math.round(lead + chronicDelay + normal() * 1.6));
+      const arrivalDay = day + actual;
+      if (arrivalDay < days.length) {
+        const fill = Number(Math.min(1, Math.max(0.6, 0.6 + rand() * 0.4)).toFixed(2));
+        pending.push({
+          day: arrivalDay,
+          qty: Math.max(moq, Math.round((input.velocity * (lead + 14)) / pack) * pack),
+          promised: lead,
+          actual,
+          fill,
+        });
+      }
+    }
+  }
+
+  return {
+    snapshots,
+    receipts,
+    sales: salesOut,
+    closing: Math.max(0, Math.round(onHand)),
+    zeroDays: snapshots.filter((snapshot) => snapshot.onHand <= 0).length,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Seed
 // ---------------------------------------------------------------------------
 async function main() {
@@ -212,12 +370,21 @@ async function main() {
   await prisma.approvalRequest.deleteMany();
   await prisma.agentRun.deleteMany();
   await prisma.report.deleteMany();
+  await prisma.stockSnapshot.deleteMany();
+  await prisma.stockLevel.deleteMany();
+  await prisma.supplierProduct.deleteMany();
+  await prisma.supplierDelivery.deleteMany();
   await prisma.salesRecord.deleteMany();
   await prisma.product.deleteMany();
   await prisma.supplier.deleteMany();
+  await prisma.store.deleteMany();
   await prisma.integration.deleteMany();
   await prisma.setting.deleteMany();
   await prisma.user.deleteMany();
+
+  const store = await prisma.store.create({
+    data: { code: 'ADD-01', name: 'Addis Main', isDefault: true },
+  });
 
   const ownerEmail = (process.env.SEED_OWNER_EMAIL || 'owner@northwindmart.com').toLowerCase();
   const ownerPassword = process.env.SEED_OWNER_PASSWORD || 'demo1234';
@@ -239,6 +406,12 @@ async function main() {
           ...spec,
           email: slugEmail(spec.name),
           phone: `+251 11 ${randInt(100, 999)} ${randInt(1000, 9999)}`,
+          // Level-3 autonomy only emails allow-listed suppliers (FR-42). The two
+          // least reliable are left off so the policy has something to block.
+          allowListed: spec.reliabilityScore >= 0.89,
+          // FR-44: draft in the supplier's language. One Amharic-speaking supplier.
+          language: spec.code === 'SUP-PRO' || spec.code === 'SUP-BAK' ? 'am' : 'en',
+          priceTolerancePct: spec.reliabilityScore >= 0.93 ? 2 : 4,
         },
       }),
     );
@@ -256,9 +429,11 @@ async function main() {
     unitPrice: number;
     supplierId: string;
     leadTimeDays: number;
+    reliability: number;
     velocity: number;
     currentStock: number;
     trend: number;
+    isDead: boolean;
     sales: Array<{ date: string; quantity: number; revenue: number }>;
   }
 
@@ -308,9 +483,21 @@ async function main() {
           const seasonal = 1 + 0.07 * Math.sin(progress * Math.PI * 2);
           const noise = 0.62 + rand() * 0.76;
           const promo = rand() < 0.014 ? 1.8 + rand() * 0.8 : 1;
+          // Meskel-window lift (SRS FR-29 data, applied here as a seeded signal).
+          const festival =
+            dayOffset <= 42 && dayOffset >= 36 &&
+            ['Bakery', 'Produce', 'Meat & Seafood'].includes(category.name)
+              ? 1.55
+              : 1;
 
           let quantity = Math.round(
-            velocity * (isWeekend ? category.weekend : 1) * trendFactor * seasonal * noise * promo,
+            velocity *
+              (isWeekend ? category.weekend : 1) *
+              trendFactor *
+              seasonal *
+              noise *
+              promo *
+              festival,
           );
           if (isNew) quantity = 0;
           if (isDead && dayOffset < 30) quantity = 0;
@@ -333,14 +520,51 @@ async function main() {
           unitPrice,
           supplierId: supplier.id,
           leadTimeDays: supplier.leadTimeDays,
+          reliability: supplier.reliabilityScore,
           velocity,
           currentStock,
           trend,
+          isDead,
           sales,
         });
         index += 1;
       }
     }
+  }
+
+  // --- Stock walk: censored sales, opening snapshots, delivery history ------
+  const fastMovers = drafts.filter((draft) => draft.velocity >= 25 && !draft.isDead);
+  const stressed = fastMovers.slice(0, 4);
+  const silentTarget = fastMovers[4] ?? fastMovers[0];
+  const jumpTarget = drafts[Math.min(250, drafts.length - 1)];
+
+  const stressWindows = new Map<string, Array<[number, number]>>();
+  stressed.forEach((draft, index) => {
+    const start = 18 + index * 9;
+    stressWindows.set(draft.sku, [
+      [start, start + 3],
+      [start + 22, start + 24],
+    ]);
+  });
+
+  console.log('Walking 90 days of stock (censoring demand, recording receipts)...');
+  const walks = new Map<string, WalkResult>();
+  for (const draft of drafts) {
+    const walk = walkStock({
+      sales: draft.sales,
+      velocity: draft.velocity,
+      unitPrice: draft.unitPrice,
+      packSize: draft.packSize,
+      moq: draft.moq,
+      leadTimeDays: draft.leadTimeDays,
+      reliability: draft.reliability,
+      isDead: draft.isDead,
+      stressWindows: stressWindows.get(draft.sku) ?? [],
+      silentWindows: draft.sku === silentTarget?.sku ? [[70, 76]] : [],
+      jumpDay: draft.sku === jumpTarget.sku ? 50 : null,
+    });
+    walks.set(draft.sku, walk);
+    draft.currentStock = walk.closing;
   }
 
   console.log(`Creating ${drafts.length} products...`);
@@ -362,16 +586,127 @@ async function main() {
   const created = await prisma.product.findMany({ select: { id: true, sku: true } });
   const idBySku = new Map(created.map((product) => [product.sku, product.id]));
 
-  console.log('Creating 90 days of sales...');
-  const salesRows = drafts.flatMap((draft) =>
-    draft.sales.map((sale) => ({
+  // StockLevel starts equal to the walk's closing stock, so the aggregate
+  // invariant (Product.currentStock === Σ StockLevel.onHand) holds from row one.
+  await prisma.stockLevel.createMany({
+    data: drafts.map((draft) => ({
       productId: idBySku.get(draft.sku)!,
-      date: new Date(`${sale.date}T00:00:00.000Z`),
-      quantity: sale.quantity,
-      revenue: sale.revenue,
-      source: 'seed',
+      storeId: store.id,
+      onHand: draft.currentStock,
+      onOrder: 0,
+    })),
+  });
+
+  // Observed deliveries come straight out of the walk, so the snapshot history
+  // and the lead-time history describe the same events.
+  const deliveryRows = drafts.flatMap((draft) =>
+    (walks.get(draft.sku)?.receipts ?? []).map((receipt) => ({
+      supplierId: draft.supplierId,
+      productId: idBySku.get(draft.sku)!,
+      promisedDays: receipt.promisedDays,
+      actualDays: receipt.actualDays,
+      fillRate: receipt.fillRate,
+      receivedAt: new Date(`${receipt.date}T07:00:00.000Z`),
     })),
   );
+  for (let i = 0; i < deliveryRows.length; i += 5000) {
+    await prisma.supplierDelivery.createMany({ data: deliveryRows.slice(i, i + 5000) });
+  }
+  console.log(`  ${deliveryRows.length.toLocaleString('en-US')} deliveries recorded.`);
+
+  // --- Supplier terms: primary row for every SKU, an alternate for the A-class
+  const revenueBySku = new Map(
+    drafts.map((draft) => [draft.sku, draft.sales.reduce((total, sale) => total + sale.revenue, 0)]),
+  );
+  const topSellers = [...drafts]
+    .sort((a, b) => revenueBySku.get(b.sku)! - revenueBySku.get(a.sku)!)
+    .slice(0, 100);
+
+  const supplierProductRows: Array<{
+    productId: string;
+    supplierId: string;
+    unitCost: number;
+    moq: number;
+    packSize: number;
+    leadTimeDays: number;
+    priceTiers?: Array<{ minQty: number; unitCost: number }>;
+    isPrimary: boolean;
+  }> = drafts.map((draft) => ({
+    productId: idBySku.get(draft.sku)!,
+    supplierId: draft.supplierId,
+    unitCost: draft.unitCost,
+    moq: draft.moq,
+    packSize: draft.packSize,
+    leadTimeDays: draft.leadTimeDays,
+    isPrimary: true,
+  }));
+  const categoryIndex = (name: string) => CATEGORIES.findIndex((category) => category.name === name);
+  topSellers.forEach((draft, index) => {
+    const alternate = suppliers[(categoryIndex(draft.category) + 1) % suppliers.length];
+    const tiers =
+      index < 10
+        ? [
+            { minQty: 50, unitCost: Number((draft.unitCost * 0.95).toFixed(2)) },
+            { minQty: 200, unitCost: Number((draft.unitCost * 0.9).toFixed(2)) },
+          ]
+        : null;
+    supplierProductRows.push({
+      productId: idBySku.get(draft.sku)!,
+      supplierId: alternate.id,
+      unitCost: Number((draft.unitCost * between(0.9, 1.15)).toFixed(2)),
+      moq: draft.packSize * randInt(1, 4),
+      packSize: draft.packSize,
+      leadTimeDays: Math.max(1, alternate.leadTimeDays + randInt(-1, 3)),
+      priceTiers: tiers ?? undefined,
+      isPrimary: false,
+    });
+  });
+  await prisma.supplierProduct.createMany({ data: supplierProductRows });
+  console.log(`  ${supplierProductRows.length} supplier terms rows (${topSellers.length} alternates).`);
+
+  // --- Daily opening stock --------------------------------------------------
+  // FR-31 anomalies, planted now so Phase 7 has real data to find: one negative
+  // on-hand reading and one unexplained stock jump with no receipt.
+  const anomalySku = stressed[0]?.sku;
+  if (anomalySku) {
+    const anomalous = walks.get(anomalySku)!.snapshots;
+    const index = anomalous.findIndex((snapshot) => snapshot.onHand === 0);
+    if (index >= 0) anomalous[index].onHand = -3;
+  }
+
+  const snapshotRows = drafts.flatMap((draft) =>
+    (walks.get(draft.sku)?.snapshots ?? []).map((snapshot) => ({
+      productId: idBySku.get(draft.sku)!,
+      storeId: store.id,
+      date: new Date(`${snapshot.date}T00:00:00.000Z`),
+      onHand: snapshot.onHand,
+      onOrder: snapshot.onOrder,
+    })),
+  );
+
+  for (let i = 0; i < snapshotRows.length; i += 5000) {
+    await prisma.stockSnapshot.createMany({
+      data: snapshotRows.slice(i, i + 5000),
+      skipDuplicates: true,
+    });
+  }
+  const zeroDays = [...walks.values()].reduce((total, walk) => total + walk.zeroDays, 0);
+  console.log(
+    `  ${snapshotRows.length.toLocaleString('en-US')} snapshots · ${zeroDays} zero-stock SKU-days.`,
+  );
+
+  console.log('Creating 90 days of sales...');
+  const salesRows = drafts.flatMap((draft) => {
+    const censored = walks.get(draft.sku)!.sales;
+    return draft.sales.map((sale) => ({
+      productId: idBySku.get(draft.sku)!,
+      storeId: store.id,
+      date: new Date(`${sale.date}T00:00:00.000Z`),
+      quantity: censored.get(sale.date)?.quantity ?? 0,
+      revenue: censored.get(sale.date)?.revenue ?? 0,
+      source: 'seed',
+    }));
+  });
   for (let i = 0; i < salesRows.length; i += 5000) {
     await prisma.salesRecord.createMany({ data: salesRows.slice(i, i + 5000), skipDuplicates: true });
   }
@@ -380,6 +715,7 @@ async function main() {
   // --- Analysis (used for history + report realism) ------------------------
   const snapshots: ProductSnapshot[] = drafts.map((draft) => {
     const supplier = supplierByCode.get(`SUP-${CATEGORIES.find((c) => c.name === draft.category)!.code}`)!;
+    const censored = walks.get(draft.sku)!.sales;
     return {
       id: idBySku.get(draft.sku)!,
       sku: draft.sku,
@@ -400,7 +736,11 @@ async function main() {
         minOrderValue: supplier.minOrderValue,
         reliabilityScore: supplier.reliabilityScore,
       },
-      sales: draft.sales,
+      sales: draft.sales.map((sale) => ({
+        ...sale,
+        quantity: censored.get(sale.date)?.quantity ?? 0,
+        revenue: censored.get(sale.date)?.revenue ?? 0,
+      })),
     };
   });
   const { summary } = analyzePortfolio(snapshots, POLICY, TODAY);
@@ -470,12 +810,12 @@ async function main() {
     });
 
     if (['SENT', 'APPROVED'].includes(plan.status)) {
-      for (const line of lines) {
-        await prisma.product.update({
-          where: { id: idBySku.get(line.draft.sku)! },
-          data: { onOrder: { increment: line.quantity } },
-        });
-      }
+      // Units the supplier now owes us: on-order, through the single stock writer.
+      await prisma.$transaction(async (tx) => {
+        for (const line of lines) {
+          await writeStock(tx, idBySku.get(line.draft.sku)!, { onOrderDelta: line.quantity });
+        }
+      });
     }
 
     if (plan.status === 'SENT' || plan.status === 'RECEIVED') {
@@ -632,10 +972,24 @@ async function main() {
     });
   }
 
+  // --- Gate: the invariant and the censoring data must hold -----------------
+  const consistency = await checkStockConsistency(prisma);
+  if (consistency.mismatches.length > 0) {
+    throw new Error(
+      `Stock aggregate drift: ${JSON.stringify(consistency.mismatches.slice(0, 3))}`,
+    );
+  }
+  if (zeroDays < 8) {
+    throw new Error(`Expected >= 8 zero-stock SKU-days for censoring tests, found ${zeroDays}.`);
+  }
+
   console.log('\nSeed complete.');
   console.log(`  Owner:    ${ownerEmail} / ${ownerPassword}`);
-  console.log(`  Products: ${drafts.length}`);
-  console.log(`  Sales:    ${salesRows.length.toLocaleString('en-US')} rows`);
+  console.log(`  Store:    ${store.name} (${store.code})`);
+  console.log(`  Products: ${drafts.length} · ${supplierProductRows.length} supplier terms`);
+  console.log(`  Sales:    ${salesRows.length.toLocaleString('en-US')} rows · ${zeroDays} zero-stock days`);
+  console.log(`  Deliveries: ${deliveryRows.length.toLocaleString('en-US')}`);
+  console.log(`  Stock invariant: ok (${consistency.checked} products)`);
   console.log(`  Critical: ${summary.criticalCount} · High: ${summary.highCount} · Medium: ${summary.mediumCount}`);
   console.log(`  Capital required: $${summary.capitalRequired.toLocaleString('en-US')}`);
 }

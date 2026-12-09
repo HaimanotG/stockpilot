@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AnalysisService } from '../analysis/analysis.service';
+import { writeStock } from '../common/stock';
 import { PrismaService } from '../prisma/prisma.service';
 
 const OPEN_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'CONFIRMED', 'PARTIALLY_RECEIVED'];
@@ -92,14 +93,9 @@ export class PurchaseOrdersService {
 
     const result = await this.prisma.$transaction(async (tx) => {
       for (const line of order.lines) {
-        const product = await tx.product.findUnique({ where: { id: line.productId } });
-        if (!product) continue;
-        await tx.product.update({
-          where: { id: line.productId },
-          data: {
-            currentStock: product.currentStock + line.quantity,
-            onOrder: Math.max(0, product.onOrder - line.quantity),
-          },
+        await writeStock(tx, line.productId, {
+          onHandDelta: line.quantity,
+          onOrderDelta: -line.quantity,
         });
       }
 
@@ -152,12 +148,7 @@ export class PurchaseOrdersService {
       // Only orders that had reached the supplier contributed to on-order units.
       if (['SENT', 'CONFIRMED', 'PARTIALLY_RECEIVED'].includes(order.status)) {
         for (const line of order.lines) {
-          const product = await tx.product.findUnique({ where: { id: line.productId } });
-          if (!product) continue;
-          await tx.product.update({
-            where: { id: line.productId },
-            data: { onOrder: Math.max(0, product.onOrder - line.quantity) },
-          });
+          await writeStock(tx, line.productId, { onOrderDelta: -line.quantity });
         }
       }
       await tx.supplierEmail.updateMany({

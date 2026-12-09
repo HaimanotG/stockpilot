@@ -1,6 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
 import { appConfig } from './config/app-config';
 import { Public } from './common/public.decorator';
+import { checkStockConsistency } from './common/stock';
 import { PrismaService } from './prisma/prisma.service';
 
 @Public()
@@ -23,5 +24,15 @@ export class HealthController {
       google: appConfig.google.mode,
       time: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Guard against stock drift. Every Product aggregate must equal the sum of its
+   * StockLevel rows; writeStock() is the only sanctioned writer.
+   */
+  @Get('consistency')
+  async consistency() {
+    const { checked, mismatches } = await checkStockConsistency(this.prisma);
+    return { ok: mismatches.length === 0, checked, mismatches };
   }
 }

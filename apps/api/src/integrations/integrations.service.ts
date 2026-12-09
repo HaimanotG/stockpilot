@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, type OnModuleInit } from '@nes
 import { google } from 'googleapis';
 import { appConfig, hasGoogleCredentials, useRealGoogle } from '../config/app-config';
 import { AnalysisService } from '../analysis/analysis.service';
+import { getDefaultStoreId, writeStock } from '../common/stock';
 import { PrismaService } from '../prisma/prisma.service';
 import { DemoCalendarProvider, GoogleCalendarProvider } from './calendar.provider';
 import { DemoMailProvider, GmailProvider } from './mail.provider';
@@ -180,25 +181,25 @@ export class IntegrationsService implements OnModuleInit {
           supplierIds.set(row.supplierCode, supplierId);
         }
 
-        await this.prisma.product.upsert({
+        const product = await this.prisma.product.upsert({
           where: { sku: row.sku },
           create: {
             sku: row.sku,
             name: row.name,
             category: row.category,
             unit: row.unit,
-            currentStock: row.currentStock,
             unitCost: row.unitCost,
             unitPrice: row.unitPrice,
             packSize: row.packSize,
             moq: row.moq,
             supplierId,
           },
+          // Stock is not written here: writeStock() owns it so the Product aggregate
+          // always equals the StockLevel sum (see common/stock.ts).
           update: {
             name: row.name,
             category: row.category,
             unit: row.unit,
-            currentStock: row.currentStock,
             unitCost: row.unitCost,
             unitPrice: row.unitPrice,
             packSize: row.packSize,
@@ -206,17 +207,22 @@ export class IntegrationsService implements OnModuleInit {
             supplierId,
           },
         });
+        if (product.currentStock !== row.currentStock) {
+          await writeStock(this.prisma, product.id, { setOnHand: row.currentStock });
+        }
         productsUpserted += 1;
       }
 
       const products = await this.prisma.product.findMany({ select: { id: true, sku: true } });
       const productIds = new Map(products.map((product) => [product.sku, product.id]));
+      const defaultStoreId = await getDefaultStoreId(this.prisma);
       const records = sales
         .map((row) => {
           const productId = productIds.get(row.sku);
           if (!productId) return null;
           return {
             productId,
+            storeId: defaultStoreId,
             date: new Date(`${row.date}T00:00:00.000Z`),
             quantity: row.quantity,
             revenue: row.revenue,

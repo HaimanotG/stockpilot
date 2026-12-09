@@ -21,6 +21,21 @@ model User {
   createdAt    DateTime @default(now())
 }
 
+/// A physical location. The demo runs a single store; StockLevel is keyed by store so
+/// multi-store transfers (SRS FR-32, stretch) need no schema change.
+model Store {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  timezone  String   @default("Africa/Addis_Ababa")
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  stockLevels    StockLevel[]
+  stockSnapshots StockSnapshot[]
+  sales          SalesRecord[]
+}
+
 model Supplier {
   id              String   @id @default(cuid())
   code            String   @unique
@@ -30,11 +45,19 @@ model Supplier {
   leadTimeDays    Int      @default(5)
   minOrderValue   Float    @default(0)
   reliabilityScore Float   @default(0.95)
+  /// Message language: "en" or "am" (SRS FR-44).
+  language        String   @default("en")
+  /// Level 3 autonomy requires suppliers on the allow-list (SRS FR-42).
+  allowListed     Boolean  @default(false)
+  /// Maximum accepted unit-price increase, in percent (SRS FR-36).
+  priceTolerancePct Float  @default(2)
   createdAt       DateTime @default(now())
 
-  products       Product[]
-  purchaseOrders PurchaseOrder[]
-  emails         SupplierEmail[]
+  products         Product[]
+  supplierProducts SupplierProduct[]
+  purchaseOrders   PurchaseOrder[]
+  emails           SupplierEmail[]
+  deliveries       SupplierDelivery[]
 }
 
 model Product {
@@ -58,22 +81,108 @@ model Product {
   sales     SalesRecord[]
   poLines   PurchaseOrderLine[]
 
+  stockLevels      StockLevel[]
+  stockSnapshots   StockSnapshot[]
+  supplierProducts SupplierProduct[]
+
   @@index([supplierId])
   @@index([category])
+}
+
+/// Commercial terms per supplier per product. Product keeps the primary supplier's terms
+/// denormalised; this table holds alternates, price tiers and per-supplier lead times
+/// (SRS FR-25, FR-28).
+model SupplierProduct {
+  id           String  @id @default(cuid())
+  productId    String
+  supplierId   String
+  unitCost     Float
+  moq          Int     @default(1)
+  packSize     Int     @default(1)
+  leadTimeDays Int     @default(5)
+  /// [{ "minQty": 50, "unitCost": 2.9 }, ...] (SRS FR-28).
+  priceTiers   Json?
+  isPrimary    Boolean @default(false)
+  isActive     Boolean @default(true)
+  createdAt    DateTime @default(now())
+
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, supplierId])
+  @@index([supplierId])
+  @@index([productId])
+}
+
+/// Per product per store stock. The demo keeps Product.currentStock/onOrder as the
+/// denormalised aggregate; writeStock() maintains the invariant. See docs/phases/P0-foundation.md.
+model StockLevel {
+  id        String   @id @default(cuid())
+  productId String
+  storeId   String
+  onHand    Float    @default(0)
+  onOrder   Float    @default(0)
+  updatedAt DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, storeId])
+  @@index([storeId])
+}
+
+/// Daily opening stock. Required by demand censoring (SRS §10.1, FR-3) and the backtest
+/// (FR-46): SalesRecord cannot express "stock began at zero today".
+model StockSnapshot {
+  id        String   @id @default(cuid())
+  productId String
+  storeId   String
+  date      DateTime @db.Date
+  onHand    Float
+  onOrder   Float    @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, storeId, date])
+  @@index([date])
+  @@index([productId])
+}
+
+/// One observed delivery: the measurement behind learned lead times and scorecards
+/// (SRS FR-26, FR-27).
+model SupplierDelivery {
+  id              String   @id @default(cuid())
+  supplierId      String
+  productId       String?
+  purchaseOrderId String?
+  promisedDays    Int
+  actualDays      Int
+  fillRate        Float    @default(1)
+  receivedAt      DateTime
+  createdAt       DateTime @default(now())
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([supplierId])
+  @@index([receivedAt])
 }
 
 model SalesRecord {
   id        String   @id @default(cuid())
   productId String
+  storeId   String
   date      DateTime @db.Date
   quantity  Float
   revenue   Float
   source    String   @default("seed")
 
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  store   Store   @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
-  @@unique([productId, date])
+  @@unique([productId, storeId, date])
   @@index([date])
+  @@index([storeId])
 }
 
 model PurchaseOrder {
@@ -87,6 +196,9 @@ model PurchaseOrder {
   sentAt           DateTime?
   receivedAt       DateTime?
   notes            String?
+  /// Level 3 policy hold: set when a policy-approved send is cancellable (SRS FR-42).
+  policyHoldUntil  DateTime?
+  receivedValue    Float     @default(0)
   agentRunId       String?
   approvalId       String?
   createdAt        DateTime  @default(now())
@@ -151,6 +263,13 @@ model AgentEvent {
   title     String
   detail    String?
   payload   Json?
+  /// Tool-calling trace fields (SRS FR-18): tool name, validated arguments,
+  /// a hash of the result, wall time and tokens consumed.
+  tool       String?
+  args       Json?
+  resultHash String?
+  latencyMs  Int?
+  tokens     Int?
   createdAt DateTime @default(now())
 
   run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)

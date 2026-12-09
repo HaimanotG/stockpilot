@@ -1,0 +1,88 @@
+{
+  "$comment": "Hand-computed from SRS §10.5. Multiple-choice knapsack: each line offers skip / minimum-cover / full. Value v_i(q) = unitMargin * min(q, demand*horizonDays) * riskWeight; cost = q * unitCost. Budget 200, grid step max(1, ceil(200/2000)) = 1, exact DP, ties by ascending SKU.",
+  "budget": 200,
+  "gridStep": 1,
+  "lines": [
+    {
+      "sku": "A-01",
+      "demand": 10,
+      "horizonDays": 7,
+      "riskClass": "CRITICAL",
+      "riskWeight": 1.0,
+      "unitCost": 2,
+      "unitMargin": 5,
+      "minQty": 20,
+      "fullQty": 60
+    },
+    {
+      "sku": "A-02",
+      "demand": 6,
+      "horizonDays": 7,
+      "riskClass": "CRITICAL",
+      "riskWeight": 1.0,
+      "unitCost": 3,
+      "unitMargin": 4,
+      "minQty": 14,
+      "fullQty": 42
+    },
+    {
+      "sku": "B-01",
+      "demand": 8,
+      "horizonDays": 7,
+      "riskClass": "HIGH",
+      "riskWeight": 0.7,
+      "unitCost": 1,
+      "unitMargin": 2,
+      "minQty": 16,
+      "fullQty": 48
+    },
+    {
+      "sku": "B-02",
+      "demand": 4,
+      "horizonDays": 7,
+      "riskClass": "MEDIUM",
+      "riskWeight": 0.7,
+      "unitCost": 2,
+      "unitMargin": 3,
+      "minQty": 12,
+      "fullQty": 28
+    },
+    {
+      "sku": "C-01",
+      "demand": 5,
+      "horizonDays": 7,
+      "riskClass": "LOW",
+      "riskWeight": 0.4,
+      "unitCost": 1,
+      "unitMargin": 1,
+      "minQty": 10,
+      "fullQty": 35
+    },
+    {
+      "sku": "C-02",
+      "demand": 2,
+      "horizonDays": 7,
+      "riskClass": "LOW",
+      "riskWeight": 0.4,
+      "unitCost": 1.5,
+      "unitMargin": 2,
+      "minQty": 8,
+      "fullQty": 14
+    }
+  ],
+  "expected": {
+    "totalValue": 392.4,
+    "totalCost": 192,
+    "funded": [
+      { "sku": "A-01", "qty": 60, "value": 300, "cost": 120 },
+      { "sku": "B-01", "qty": 48, "value": 67.2, "cost": 48 },
+      { "sku": "B-02", "qty": 12, "value": 25.2, "cost": 24 }
+    ],
+    "unfunded": [
+      { "sku": "A-02", "riskClass": "CRITICAL", "cheapestOptionCost": 42 },
+      { "sku": "C-01", "riskClass": "LOW", "cheapestOptionCost": 10 },
+      { "sku": "C-02", "riskClass": "LOW", "cheapestOptionCost": 12 }
+    ],
+    "note": "A-02 is CRITICAL and unfunded; it must appear in the report with its cheapest option cost (14 × 3 = 42) and may never be dropped silently."
+  }
+}

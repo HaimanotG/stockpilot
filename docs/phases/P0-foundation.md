@@ -256,9 +256,11 @@ expectations computed by hand from SRS §10, not snapshots of current output.
 
 ## 5. Wire-up checks
 
-- `analysis.service.ts`: add `stockSnapshots` and `supplierProducts` to the `include`, but **do not
-  use them yet**. Reading stock stays on `Product.currentStock/onOrder`. This keeps Phase 0 a
-  no-op for every existing feature.
+- `analysis.service.ts`: leave the portfolio query alone. It is tempting to add `stockSnapshots`
+  and `supplierProducts` to the `include` "for later", but the snapshot relation is 45,000 rows per
+  request and nothing reads it in this phase. Phase 1 adds a targeted per-product query instead.
+  Reading stock still uses `Product.currentStock/onOrder`, so Phase 0 is a no-op for every existing
+  feature.
 - `integrations.service.ts` (Sheets sync / CSV import) is the only other stock writer. It currently
   does `product.upsert({ ... currentStock: row.currentStock })` at line ~185, which bypasses the
   invariant. Change it to:

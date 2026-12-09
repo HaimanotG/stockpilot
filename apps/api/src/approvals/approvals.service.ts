@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { addDays, toDateKey } from '@stockpilot/core';
 import { AnalysisService } from '../analysis/analysis.service';
 import { todayKey } from '../common/dates';
+import { writeStock } from '../common/stock';
 import { appConfig } from '../config/app-config';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -190,9 +191,8 @@ export class ApprovalsService {
 
               // The supplier now owes us these units: count them as on-order.
               for (const line of order.lines) {
-                await this.prisma.product.update({
-                  where: { id: line.productId },
-                  data: { onOrder: { increment: line.quantity } },
+                await writeStock(this.prisma, line.productId, {
+                  onOrderDelta: line.quantity,
                 });
               }
 
