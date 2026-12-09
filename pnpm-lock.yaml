@@ -115,6 +115,22 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
+  packages/agent:
+    dependencies:
+      '@stockpilot/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.4
+        version: 3.2.4(@types/node@22.15.3)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.20.6)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/core:
     devDependencies:
       typescript:

@@ -4,10 +4,10 @@
 Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
-**Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code committed. Phase 1 work is
-uncommitted in the working tree.
-**Current phase:** Phase 1 complete (engine v2 + real history feed). Next: Session 2 (agent
-runtime) — brief to be written at `docs/phases/P2-runtime.md`.
+**Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code `d7417bf`, Phase 1 `3c83007`.
+Phase 2 work is uncommitted in the working tree.
+**Current phase:** Phase 2 complete (agent runtime). Next: Session 3 (tools + trace + wiring) —
+brief at `docs/phases/P3-tools.md`.
 
 ---
 
@@ -17,7 +17,7 @@ runtime) — brief to be written at `docs/phases/P2-runtime.md`.
 | --- | --- | --- | --- |
 | 0 | Foundation — schema, dual-write, seed, fixtures | 🟢 green | `setup` + `verify.sh fast` |
 | 1 | Engine v2 — censored demand, learned leads, z safety stock | 🟢 green | `verify.sh full` |
-| 2 | Agent runtime — registry, loop, verifier, policy | ⬜ not started | `verify.sh full` |
+| 2 | Agent runtime — registry, loop, verifier, policy | 🟢 green | `verify.sh full` |
 | 3 | Tools + trace + approvals + scheduler wiring | ⬜ not started | AC-4, AC-6 |
 | 4 | Demo surface — ROI, live trace, approvals, budget | ⬜ not started | AC-3, AC-5 |
 | 5a | Inbound triage | ⬜ not started | AC-8, AC-10, AC-11 |
@@ -42,8 +42,11 @@ Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green b
   specification: when a formula and a fixture disagree, the fixture is right.
 - **`apps/api/src/analysis/portfolio-source.ts`** — the only place that decides which history the
   engine sees (window, censoring, delivery history). API and seed both read through it.
+- **`packages/agent` registry contract** — tools declare name, class R|D|X, zod args/result and a
+  handler; the planner sees only `manifest()`. Phase 3 registers the 27 tools against it without
+  changing `loop.ts`, `verifier.ts` or `policy.ts`.
 
-Phase 2 freezes the tool registry.
+Phase 3 freezes the tool registry and the `AgentStep` shape (it maps 1:1 to `AgentEvent`).
 
 ---
 
@@ -65,6 +68,10 @@ Phase 2 freezes the tool registry.
 | 2026-12-09 | Delivery history is shared per supplier, not per SKU | Lead time is a supplier property (SRS §10.2); 500 copies of the same 306-row array would bloat the cached portfolio |
 | 2026-12-09 | The seed computes its summary **after** open POs are placed | POs change `onOrder`, which is part of the stock position; computing earlier made the seeded activity feed disagree with the dashboard ($126k vs $134k) |
 | 2026-12-09 | `optimiser.json` MEDIUM line value corrected 25.2 → 14.4 | The hand calculation used the LOW risk weight; the fixture was the bug, not the DP |
+| 2026-12-09 | Agent policy defaults: order cap 5,000, daily cap 15,000, reliability ≥ 0.90, ≥ 5 deliveries, 2% price tolerance, 15-minute hold | The SRS fixes the shape but not the numbers; these are demo-sized and live in one `PolicyConfig` |
+| 2026-12-09 | Level ≤ 2 queues X calls as approvals; level 3 executes only with full effect facts | "Never callable by the model" means the loop must deny without a policy `allow`, not trust the planner |
+| 2026-12-09 | Idempotency keys are `${runId}:${callIndex}:${tool}` | No randomness or clock: a retry of the same run reproduces the same key |
+| 2026-12-09 | Result fingerprints use FNV-1a over canonical JSON, not sha256 | Keeps `packages/agent` free of Node builtins; the trace only needs a stable comparison hash |
 
 ---
 
@@ -87,8 +94,10 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 ## Known gaps / stubs
 
 - `SupplierProduct` is populated but unused by any read path (by design) — Phase 3's tool input.
-- Demand censoring and lead-time learning are now live in the API, but `AgentEvent`/`Recommendation`
-  flow is still the v1.0 imperative pipeline. Phase 2–3 replace it.
+- `packages/agent` is green but nothing in `apps/api` calls it yet; the 27 production tools, the
+  `AgentEvent` writer and SSE are Phase 3.
+- Demand censoring and lead-time learning are live in the API, but the run pipeline is still the
+  v1.0 imperative `agent.service.ts`. Phase 3 replaces it.
 - The backtest and budget optimiser are pure functions with fixture tests only; no route or tool
   calls them yet.
 - `scripts/gen-fixtures.cjs` generates `packages/core/test/fixtures/portfolio.json` deterministically.
@@ -98,23 +107,32 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 
 ## Engine v2 facts (Phase 1)
 
-| Rule | Value |
-| --- | --- |
-| Demand blend | `d = m · (0.5·avg7 + 0.3·avg14 + 0.2·avg28)`, censored days excluded |
-| Censoring | opening stock ≤ 0 → day excluded; fully censored 7-day window reuses the last uncensored 7-day rate and sets `demandFlagged` |
-| Missing history | `censoringAvailable: false` + an explicit reason; averages still run on raw sales |
-| Lead time | `L̂ = 0.3·x + 0.7·L̂`, seeded by the promise; `σ_L` = σ of last 10 actuals, `0.25 × promised` under 3 samples |
-| Safety stock | `z·sqrt(L̂·σ_d² + d²·σ_L²)`, z = 2.05 / 1.65 / 1.28; falls back to `d × safetyStockDays` under 14 uncensored days |
-| Order | `q = 0` when `P > s`; else `roundUpToPack(max(S − P, MOQ), pack)` |
-| Optimiser | multiple-choice knapsack, grid `max(1, ceil(B/2000))`, exact DP, ties by ascending SKU |
-| Backtest | `(s,S)` vs `triggerCoverDays`/`orderCoverDays` baseline, lost sales, opening-stock value |
+`d = m(0.5·avg7 + 0.3·avg14 + 0.2·avg28)` over uncensored days · `L̂ = 0.3x + 0.7L̂` seeded by the
+promise · `SS = z√(L̂σ_d² + d²σ_L²)`, z 2.05/1.65/1.28 · order only when `P ≤ s`, then
+`roundUpToPack(max(S−P, MOQ), pack)` · optimiser = exact multiple-choice knapsack · backtest replays
+`(s,S)` vs a cover-days baseline. Seeded dashboard: 63 critical / 58 high / 127 medium, $133,609.04.
 
-Live seeded snapshot after Phase 1: 63 critical / 58 high / 127 medium, capital $133,609.04.
+---
+
+## Agent runtime facts (Phase 2)
+
+| Contract | Value |
+| --- | --- |
+| Budgets | 12 tool calls · 25 model requests · 90 s; injected clock |
+| Entry point | `runAgent({ runId, goal, registry, planner, policy, level, budget, onStep })` |
+| Planner | `next(request) → { kind: 'call' | 'final' }`; only sees `manifest()` + history |
+| Step shape | `sequence, phase, level, status, tool, args, result, resultHash, latencyMs, tokens` |
+| X tools | deny without a policy `allow`; `requiresApproval` produces an `AgentOutcome.approvals` entry |
+| Grounding | numbers/dates/identifiers/amounts must exist in successful tool results; one regeneration, then template |
+| Defaults | level 1 in the loop; app config should pass level 2 |
+
+Tests: 36 runtime cases (`packages/agent/test/runtime.test.ts`).
 
 ---
 
 ## Next session's first action
 
-Write `docs/phases/P2-runtime.md` from `docs/BUILD-PLAN.md` §3 (session 2), then build
-`packages/agent`: tool registry, bounded loop, verifier, policy guard, `FakePlanner`. No DB, no
-Gemini. Gate: `./scripts/verify.sh full` with the runtime suite green.
+Write `docs/phases/P3-tools.md`. Move the step bodies out of `apps/api/src/agent/agent.service.ts`
+into 27 registered tools, persist each `AgentStep` as an `AgentEvent`, stream them over SSE, route
+denied X calls into `Approval` rows, and make the scheduler and retry path call `runAgent`. Gate:
+`./scripts/verify.sh full` + AC-4 (trace) and AC-6 (approval retry).

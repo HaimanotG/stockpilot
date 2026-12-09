@@ -22,6 +22,12 @@ pnpm --filter @stockpilot/core build >/dev/null || fail "core build"
 say "core: unit + property tests"
 pnpm --filter @stockpilot/core test || fail "core tests"
 
+say "agent: build"
+pnpm --filter @stockpilot/agent build >/dev/null || fail "agent build"
+
+say "agent: runtime tests"
+pnpm --filter @stockpilot/agent test || fail "agent tests"
+
 say "api: typecheck/build"
 pnpm --filter @stockpilot/api build >/dev/null || fail "api build"
 
