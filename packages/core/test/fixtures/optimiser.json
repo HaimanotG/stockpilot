@@ -71,12 +71,12 @@
     }
   ],
   "expected": {
-    "totalValue": 392.4,
+    "totalValue": 381.6,
     "totalCost": 192,
     "funded": [
       { "sku": "A-01", "qty": 60, "value": 300, "cost": 120 },
       { "sku": "B-01", "qty": 48, "value": 67.2, "cost": 48 },
-      { "sku": "B-02", "qty": 12, "value": 25.2, "cost": 24 }
+      { "sku": "B-02", "qty": 12, "value": 14.4, "cost": 24 }
     ],
     "unfunded": [
       { "sku": "A-02", "riskClass": "CRITICAL", "cheapestOptionCost": 42 },

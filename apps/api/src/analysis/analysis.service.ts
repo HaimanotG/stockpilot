@@ -1,8 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
-  addDays,
   analyzePortfolio,
-  toDateKey,
   type Policy,
   type PortfolioSummary,
   type ProductAnalysis,
@@ -11,6 +9,10 @@ import {
 import { todayKey } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
+import {
+  loadProductSnapshot,
+  loadProductSnapshots,
+} from './portfolio-source';
 
 export interface Portfolio {
   analyses: ProductAnalysis[];
@@ -43,48 +45,10 @@ export class AnalysisService {
     }
 
     const today = todayKey();
-    const since = addDays(today, -89);
-    const [policy, products] = await Promise.all([
+    const [policy, snapshots] = await Promise.all([
       this.settings.getPolicy(),
-      this.prisma.product.findMany({
-        where: { isActive: true },
-        include: {
-          supplier: true,
-          sales: {
-            where: { date: { gte: new Date(`${since}T00:00:00.000Z`) } },
-            orderBy: { date: 'asc' },
-            select: { date: true, quantity: true, revenue: true },
-          },
-        },
-      }),
+      loadProductSnapshots(this.prisma, today),
     ]);
-
-    const snapshots: ProductSnapshot[] = products.map((product) => ({
-      id: product.id,
-      sku: product.sku,
-      name: product.name,
-      category: product.category,
-      unit: product.unit,
-      currentStock: product.currentStock,
-      onOrder: product.onOrder,
-      unitCost: product.unitCost,
-      unitPrice: product.unitPrice,
-      packSize: product.packSize,
-      moq: product.moq,
-      supplier: {
-        id: product.supplier.id,
-        name: product.supplier.name,
-        email: product.supplier.email,
-        leadTimeDays: product.supplier.leadTimeDays,
-        minOrderValue: product.supplier.minOrderValue,
-        reliabilityScore: product.supplier.reliabilityScore,
-      },
-      sales: product.sales.map((sale) => ({
-        date: toDateKey(sale.date),
-        quantity: sale.quantity,
-        revenue: sale.revenue,
-      })),
-    }));
 
     const { analyses, summary } = analyzePortfolio(snapshots, policy, today);
     const portfolio: Portfolio = {
@@ -104,38 +68,8 @@ export class AnalysisService {
     const found = portfolio.analyses.find((a) => a.productId === productId);
     if (found) return found;
 
-    const product = await this.prisma.product.findUnique({
-      where: { id: productId },
-      include: { supplier: true, sales: { orderBy: { date: 'asc' } } },
-    });
-    if (!product) throw new NotFoundException('Product not found');
-
-    const snapshot: ProductSnapshot = {
-      id: product.id,
-      sku: product.sku,
-      name: product.name,
-      category: product.category,
-      unit: product.unit,
-      currentStock: product.currentStock,
-      onOrder: product.onOrder,
-      unitCost: product.unitCost,
-      unitPrice: product.unitPrice,
-      packSize: product.packSize,
-      moq: product.moq,
-      supplier: {
-        id: product.supplier.id,
-        name: product.supplier.name,
-        email: product.supplier.email,
-        leadTimeDays: product.supplier.leadTimeDays,
-        minOrderValue: product.supplier.minOrderValue,
-        reliabilityScore: product.supplier.reliabilityScore,
-      },
-      sales: product.sales.map((sale) => ({
-        date: toDateKey(sale.date),
-        quantity: sale.quantity,
-        revenue: sale.revenue,
-      })),
-    };
+    const snapshot = await loadProductSnapshot(this.prisma, productId);
+    if (!snapshot) throw new NotFoundException('Product not found');
 
     const { analyses } = analyzePortfolio([snapshot], portfolio.policy, portfolio.today);
     return analyses[0];

@@ -5,11 +5,19 @@ import {
   analyzeProduct,
   buildDailySeries,
   classifyAbc,
+  computeDemand,
   detectSupplierDelays,
   planPurchaseOrders,
   weekdayFactors,
 } from '../src';
-import type { Policy, ProductSnapshot, SalesPoint, SupplierRef } from '../src';
+import type {
+  DeliveryObservation,
+  Policy,
+  ProductSnapshot,
+  SalesPoint,
+  StockPoint,
+  SupplierRef,
+} from '../src';
 
 const TODAY = '2026-03-31';
 
@@ -37,6 +45,14 @@ function makeSales(days: number, fn: (offset: number, date: string) => number): 
   return out;
 }
 
+function makeStock(days: number, fn: (offset: number) => number): StockPoint[] {
+  const out: StockPoint[] = [];
+  for (let i = days - 1; i >= 0; i--) {
+    out.push({ date: addDays(TODAY, -i), onHand: fn(i) });
+  }
+  return out;
+}
+
 function makeProduct(overrides: Partial<ProductSnapshot> = {}): ProductSnapshot {
   return {
     id: 'p-1',
@@ -52,6 +68,7 @@ function makeProduct(overrides: Partial<ProductSnapshot> = {}): ProductSnapshot 
     moq: 0,
     supplier,
     sales: makeSales(90, () => 10),
+    stockHistory: makeStock(90, () => 100),
     ...overrides,
   };
 }
@@ -70,27 +87,32 @@ describe('buildDailySeries', () => {
   });
 });
 
-describe('analyzeProduct', () => {
-  it('flags a stockout risk and computes a deterministic order quantity', () => {
+describe('analyzeProduct (v1.2 rules)', () => {
+  it('uses the censored blend for d, safety stock and the reorder point', () => {
     const result = analyzeProduct(makeProduct(), policy, TODAY);
     expect(result.avgDaily7).toBeCloseTo(10, 1);
+    // No deliveries: L̂ = 5, σ_L = 1.25, σ_d = 0. Class C → z = 1.28.
+    // SS = 1.28 · sqrt(5·0 + 100·1.5625) = 16
+    expect(result.safetyStockUnits).toBeCloseTo(16, 2);
+    expect(result.safetyStockMethod).toBe('z');
+    expect(result.serviceLevelZ).toBe(1.28);
+    expect(result.reorderPoint).toBeCloseTo(66, 2);
+    expect(result.targetStock).toBeCloseTo(136, 2);
     expect(result.risk).toBe('CRITICAL');
     expect(result.daysOfCover).toBeCloseTo(2, 1);
-    expect(result.reorderPoint).toBeCloseTo(80, 0);
-    // target = 10/day * (5 lead + 7 review + 3 safety) = 150
-    expect(result.suggestedQty).toBe(130);
-    expect(result.reasons.join(' ')).toContain('Order 130');
+    expect(result.suggestedQty).toBe(116);
+    expect(result.reasons.join(' ')).toContain('Order 116');
   });
 
   it('rounds up to pack size', () => {
     const result = analyzeProduct(makeProduct({ packSize: 12 }), policy, TODAY);
-    expect(result.suggestedQty).toBe(132);
+    expect(result.suggestedQty).toBe(120);
   });
 
   it('honours minimum order quantity', () => {
     const result = analyzeProduct(
-      makeProduct({ currentStock: 45, moq: 50, packSize: 1 }),
-      { safetyStockDays: 0, reviewPeriodDays: 0, riskHorizonDays: 14 },
+      makeProduct({ currentStock: 66, moq: 50, packSize: 1 }),
+      { ...policy, reviewPeriodDays: 1 },
       TODAY,
     );
     expect(result.suggestedQtyRaw).toBeLessThan(50);
@@ -100,7 +122,6 @@ describe('analyzeProduct', () => {
   it('counts on-order units in the stock position', () => {
     const result = analyzeProduct(makeProduct({ onOrder: 100 }), policy, TODAY);
     expect(result.daysOfCover).toBeCloseTo(12, 1);
-    // 120 units is above the 80-unit reorder point, so no top-up this cycle.
     expect(result.suggestedQty).toBe(0);
   });
 
@@ -125,17 +146,90 @@ describe('analyzeProduct', () => {
     const result = analyzeProduct(makeProduct({ currentStock: 0 }), policy, TODAY);
     expect(result.risk).toBe('CRITICAL');
     expect(result.daysOfCover).toBe(0);
+    expect(result.suggestedQty).toBeGreaterThan(0);
   });
 
   it('does not flag a stockout when an in-flight order covers lead time', () => {
-    const result = analyzeProduct(
-      makeProduct({ currentStock: 0, onOrder: 120 }),
-      policy,
-      TODAY,
-    );
+    const result = analyzeProduct(makeProduct({ currentStock: 0, onOrder: 120 }), policy, TODAY);
     expect(result.daysOfCover).toBeCloseTo(12, 1);
     expect(result.risk).toBe('MEDIUM');
     expect(result.suggestedQty).toBe(0);
+  });
+
+  it('uses the last uncensored rate when the 7-day window is fully censored', () => {
+    const product = makeProduct({
+      sales: makeSales(90, (i) => (i >= 7 ? 10 : 0)),
+      stockHistory: makeStock(90, (i) => (i < 7 ? 0 : 100)),
+    });
+    const demand = computeDemand(product.sales, product.stockHistory, TODAY);
+    expect(demand.censoredDays7).toBe(7);
+    expect(demand.fullyCensored7).toBe(true);
+    expect(demand.flagged).toBe(true);
+    expect(demand.avg7).toBeCloseTo(10, 2);
+    expect(demand.d).toBeCloseTo(10, 2);
+
+    const result = analyzeProduct(product, policy, TODAY);
+    expect(result.demandFlagged).toBe(true);
+    expect(result.reasons.join(' ')).toContain('censored');
+  });
+
+  it('marks censoring unavailable when no stock history is supplied', () => {
+    const result = analyzeProduct(
+      makeProduct({ stockHistory: undefined }),
+      policy,
+      TODAY,
+    );
+    expect(result.censoringAvailable).toBe(false);
+    expect(result.reasons.join(' ')).toContain('opening-stock history');
+  });
+
+  it('learns the lead time from deliveries and drops σ when three exist', () => {
+    const deliveries: DeliveryObservation[] = [7, 7, 7].map((actualDays, index) => ({
+      receivedAt: addDays(TODAY, -30 + index * 5),
+      promisedDays: 5,
+      actualDays,
+      fillRate: 1,
+    }));
+    const result = analyzeProduct(
+      makeProduct({ supplier: { ...supplier, deliveries } }),
+      policy,
+      TODAY,
+    );
+    // 5 → 5.6 → 6.02 → 6.314
+    expect(result.leadTimePromisedDays).toBe(5);
+    expect(result.leadTimeLearnedDays).toBeCloseTo(6.31, 2);
+    expect(result.sigmaLeadDays).toBe(0);
+    expect(result.leadTimeSamples).toBe(3);
+    expect(result.safetyStockUnits).toBe(0);
+  });
+
+  it('applies the ABC service level to the safety stock', () => {
+    const a = analyzeProduct(makeProduct(), policy, TODAY, { abcClass: 'A', revenueShare: 0.5 });
+    const c = analyzeProduct(makeProduct(), policy, TODAY, { abcClass: 'C', revenueShare: 0.01 });
+    expect(a.serviceLevelZ).toBe(2.05);
+    expect(c.serviceLevelZ).toBe(1.28);
+    expect(a.safetyStockUnits).toBeGreaterThan(c.safetyStockUnits);
+    expect(a.reorderPoint).toBeGreaterThan(c.reorderPoint);
+  });
+});
+
+describe('demand censoring properties', () => {
+  it('never lets a zero-opening-stock day contribute to an average', () => {
+    const sales = makeSales(28, () => 10);
+    const stock = makeStock(28, (i) => (i === 0 ? 0 : 50));
+    const demand = computeDemand(sales, stock, TODAY);
+    // Last day sold 10 but began at zero: it is excluded, not counted as 10.
+    expect(demand.censoredDays7).toBe(1);
+    expect(demand.avg7).toBeCloseTo(10, 2);
+    expect(demand.avg14).toBeCloseTo(10, 2);
+  });
+
+  it('is unaffected by stock history when every day is open', () => {
+    const sales = makeSales(28, (i) => (i % 7) + 1);
+    const withStock = computeDemand(sales, makeStock(28, () => 50), TODAY);
+    const without = computeDemand(sales, undefined, TODAY);
+    expect(withStock.d).toBeCloseTo(without.d, 6);
+    expect(without.censoringAvailable).toBe(false);
   });
 });
 
@@ -174,6 +268,22 @@ describe('planPurchaseOrders', () => {
     expect(plans[0].totalValue).toBeGreaterThan(0);
     expect(plans[0].expectedDelivery).toBe(addDays(TODAY, 5));
   });
+
+  it('plans delivery from the learned lead time, not the promise', () => {
+    const deliveries: DeliveryObservation[] = [8, 8, 8].map((actualDays, index) => ({
+      receivedAt: addDays(TODAY, -20 + index * 5),
+      promisedDays: 5,
+      actualDays,
+      fillRate: 1,
+    }));
+    const product = makeProduct({ supplier: { ...supplier, deliveries } });
+    const { analyses } = analyzePortfolio([product], policy, TODAY);
+    expect(analyses[0].leadTimeLearnedDays).toBeGreaterThan(5);
+    const plans = planPurchaseOrders(analyses, TODAY);
+    expect(plans[0].expectedDelivery).toBe(
+      addDays(TODAY, Math.ceil(analyses[0].leadTimeLearnedDays)),
+    );
+  });
 });
 
 describe('detectSupplierDelays', () => {
@@ -200,3 +310,34 @@ describe('detectSupplierDelays', () => {
     expect(exceptions[2].severity).toBe('MEDIUM');
   });
 });
+
+describe('determinism', () => {
+  it('produces identical output for identical input', () => {
+    const products = [
+      makeProduct({ id: 'p1', sku: 'S1' }),
+      makeProduct({ id: 'p2', sku: 'S2', currentStock: 400 }),
+    ];
+    const a = analyzePortfolio(products, policy, TODAY);
+    const b = analyzePortfolio(products, policy, TODAY);
+    expect(JSON.stringify(a)).toEqual(JSON.stringify(b));
+    expect(a.analyses.every((row) => row.urgencyScore >= 0 && row.urgencyScore <= 100)).toBe(true);
+  });
+
+  it('never recommends a quantity that is not a pack multiple', () => {
+    const products = Array.from({ length: 20 }, (_, index) =>
+      makeProduct({
+        id: `p${index}`,
+        sku: `S${index}`,
+        packSize: 6,
+        currentStock: index * 13,
+      }),
+    );
+    const { analyses } = analyzePortfolio(products, policy, TODAY);
+    for (const analysis of analyses) {
+      expect(analysis.suggestedQty % 6).toBe(0);
+    }
+  });
+});
+
+// Fixture-backed checks live in demand.test.ts, optimiser.test.ts and
+// backtest.test.ts so the numbers stay readable next to their source.

@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { hashSync } from 'bcryptjs';
 import { addDays, analyzePortfolio, type Policy, type ProductSnapshot } from '@stockpilot/core';
 import { templateDailyReport } from '../src/ai/prompts';
+import { loadProductSnapshots } from '../src/analysis/portfolio-source';
 import { checkStockConsistency, writeStock } from '../src/common/stock';
 import '../src/config/env';
 
@@ -712,39 +713,6 @@ async function main() {
   }
   console.log(`  ${salesRows.length.toLocaleString('en-US')} sales rows inserted.`);
 
-  // --- Analysis (used for history + report realism) ------------------------
-  const snapshots: ProductSnapshot[] = drafts.map((draft) => {
-    const supplier = supplierByCode.get(`SUP-${CATEGORIES.find((c) => c.name === draft.category)!.code}`)!;
-    const censored = walks.get(draft.sku)!.sales;
-    return {
-      id: idBySku.get(draft.sku)!,
-      sku: draft.sku,
-      name: draft.name,
-      category: draft.category,
-      unit: draft.unit,
-      currentStock: draft.currentStock,
-      onOrder: 0,
-      unitCost: draft.unitCost,
-      unitPrice: draft.unitPrice,
-      packSize: draft.packSize,
-      moq: draft.moq,
-      supplier: {
-        id: supplier.id,
-        name: supplier.name,
-        email: supplier.email,
-        leadTimeDays: supplier.leadTimeDays,
-        minOrderValue: supplier.minOrderValue,
-        reliabilityScore: supplier.reliabilityScore,
-      },
-      sales: draft.sales.map((sale) => ({
-        ...sale,
-        quantity: censored.get(sale.date)?.quantity ?? 0,
-        revenue: censored.get(sale.date)?.revenue ?? 0,
-      })),
-    };
-  });
-  const { summary } = analyzePortfolio(snapshots, POLICY, TODAY);
-
   // --- Open purchase orders ------------------------------------------------
   console.log('Creating open purchase orders...');
   const poPlans = [
@@ -848,7 +816,12 @@ async function main() {
     }
   }
 
-  // --- Historical agent runs ----------------------------------------------
+  // --- Analysis and historical agent runs ---------------------------------
+  // Read back through the same loader the API uses *after* open POs are on
+  // order, so the seeded history and the live dashboard agree on every number.
+  const snapshots = await loadProductSnapshots(prisma, TODAY);
+  const { summary } = analyzePortfolio(snapshots, POLICY, TODAY);
+
   console.log('Creating agent history...');
   const runSpecs = [
     { type: 'DAILY_ANALYSIS', daysAgo: 2, status: 'COMPLETED', trigger: 'SCHEDULED' },
