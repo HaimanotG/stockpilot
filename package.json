@@ -1,0 +1,25 @@
+{
+  "name": "stockpilot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "StockPilot — an AI inventory & procurement manager for small and mid-sized retailers",
+  "scripts": {
+    "prepare": "pnpm --filter @stockpilot/core build",
+    "dev": "pnpm --filter @stockpilot/core build && pnpm -r --parallel --if-present --filter \"./apps/*\" dev",
+    "build": "pnpm --filter @stockpilot/core build && pnpm --filter @stockpilot/api build && pnpm --filter @stockpilot/web build",
+    "test": "pnpm --filter @stockpilot/core test",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
+    "db:push": "pnpm --filter @stockpilot/api db:push",
+    "db:seed": "pnpm --filter @stockpilot/core build && pnpm --filter @stockpilot/api db:seed",
+    "db:studio": "pnpm --filter @stockpilot/api db:studio",
+    "setup": "pnpm install && pnpm --filter @stockpilot/core build && pnpm db:up && sleep 3 && pnpm db:push && pnpm db:seed"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["@prisma/client", "@prisma/engines", "prisma", "esbuild"]
+  },
+  "packageManager": "pnpm@10.25.0"
+}
