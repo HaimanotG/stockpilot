@@ -4,10 +4,10 @@
 Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
-**Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code `d7417bf`, Phase 1 `3c83007`.
-Phase 2 work is uncommitted in the working tree.
-**Current phase:** Phase 2 complete (agent runtime). Next: Session 3 (tools + trace + wiring) —
-brief at `docs/phases/P3-tools.md`.
+**Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code `d7417bf`, Phase 1 `3c83007`,
+Phase 2 `f69cfc3`; Phase 3 ships with this file (latest commit in `git log`).
+**Current phase:** Phase 3 complete (tools + trace + approvals + scheduler). Next: Session 4
+(demo surface) — brief at `docs/phases/P4-demo.md`.
 
 ---
 
@@ -18,7 +18,7 @@ brief at `docs/phases/P3-tools.md`.
 | 0 | Foundation — schema, dual-write, seed, fixtures | 🟢 green | `setup` + `verify.sh fast` |
 | 1 | Engine v2 — censored demand, learned leads, z safety stock | 🟢 green | `verify.sh full` |
 | 2 | Agent runtime — registry, loop, verifier, policy | 🟢 green | `verify.sh full` |
-| 3 | Tools + trace + approvals + scheduler wiring | ⬜ not started | AC-4, AC-6 |
+| 3 | Tools + trace + approvals + scheduler wiring | 🟢 green | AC-4, AC-6, AC-7 |
 | 4 | Demo surface — ROI, live trace, approvals, budget | ⬜ not started | AC-3, AC-5 |
 | 5a | Inbound triage | ⬜ not started | AC-8, AC-10, AC-11 |
 | 5b | Receiving + three-way match + exceptions | ⬜ not started | AC-12 |
@@ -48,6 +48,13 @@ Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green b
 
 Phase 3 freezes the tool registry and the `AgentStep` shape (it maps 1:1 to `AgentEvent`).
 
+- **Tool surface** — the 27 names/classes of SRS §5.3 (16 R · 7 D · 4 X, including
+  `confirm_receipt`). Later phases fill stubs behind the same names; renaming a tool breaks the
+  planner script, the trace and the evaluation baseline.
+- **`AgentStep` ↔ `AgentEvent`** — `sequence → seq`, `status ok|error|blocked → info/success|warn|error`,
+  `args/resultHash/latencyMs/tokens` copied. `draft_purchase_orders.approvalId` is what flips the run
+  to `WAITING_APPROVAL`.
+
 ---
 
 ## Decisions taken
@@ -72,6 +79,10 @@ Phase 3 freezes the tool registry and the `AgentStep` shape (it maps 1:1 to `Age
 | 2026-12-09 | Level ≤ 2 queues X calls as approvals; level 3 executes only with full effect facts | "Never callable by the model" means the loop must deny without a policy `allow`, not trust the planner |
 | 2026-12-09 | Idempotency keys are `${runId}:${callIndex}:${tool}` | No randomness or clock: a retry of the same run reproduces the same key |
 | 2026-12-09 | Result fingerprints use FNV-1a over canonical JSON, not sha256 | Keeps `packages/agent` free of Node builtins; the trace only needs a stable comparison hash |
+| 2026-12-09 | `draft_purchase_orders` is the only D tool that also creates the approval, the draft emails and the POs | AC-4 needs one batch (POs + approval + brief) from a single tool result, and the run must end with zero X calls |
+| 2026-12-09 | The daily run uses a deterministic `AnalysisPlanner`, not Gemini | Reproducible trace, no rate limits, and the brief is composed only from tool results so grounding always passes; the live planner can replace it behind the same interface |
+| 2026-12-09 | A second analysis on the same day reuses today's pending batch when units and value match; otherwise the old batch is superseded (DRAFT POs/emails cancelled, approval `SUPERSEDED`) | Prevents duplicate supplier orders and prevents the owner approving a batch the latest portfolio no longer supports |
+| 2026-12-09 | Tool registry starts at **27** names (not 26) because `confirm_receipt` is the SRS-mandated X addition; `threeWayMatch` stays a core helper, not a model tool | Matches SRS §5.3 exactly; receiving/matching are service flows (Phase 5b), not planner actions |
 
 ---
 
@@ -93,13 +104,15 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 
 ## Known gaps / stubs
 
-- `SupplierProduct` is populated but unused by any read path (by design) — Phase 3's tool input.
-- `packages/agent` is green but nothing in `apps/api` calls it yet; the 27 production tools, the
-  `AgentEvent` writer and SSE are Phase 3.
-- Demand censoring and lead-time learning are live in the API, but the run pipeline is still the
-  v1.0 imperative `agent.service.ts`. Phase 3 replaces it.
-- The backtest and budget optimiser are pure functions with fixture tests only; no route or tool
-  calls them yet.
+- `get_inbox` and `send_telegram` answer honestly that the integration is not configured; the tool
+  names and schemas are final, Phase 5a/6 fills them.
+- `find_transfer_options` reports the single-store demo constraint.
+- `threeWayMatch` is core + fixture-tested, but no route/model tool uses it yet (Phase 5b).
+- The demo console is still the v1.0 UI; live trace, ROI and budget views are Phase 4.
+- The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
+  the same grounding/verifier path.
+- Two SRS §16 reviewer questions remain open: deadline/tier acceptance, and simulator vs real
+  supplier mailbox for the demo.
 - `scripts/gen-fixtures.cjs` generates `packages/core/test/fixtures/portfolio.json` deterministically.
   Existing series must not change when it is re-run.
 
@@ -130,9 +143,25 @@ Tests: 36 runtime cases (`packages/agent/test/runtime.test.ts`).
 
 ---
 
+## Tool surface facts (Phase 3)
+
+| Contract | Value |
+| --- | --- |
+| Tools | 27: 16 R · 7 D · 4 X (`confirm_receipt` is the X addition) |
+| Daily script | `get_portfolio_summary` → `draft_purchase_orders` → `get_open_orders` → `find_anomalies`; 4 tool calls, 5 model requests, brief verified |
+| Run status | `WAITING_APPROVAL` if the draft returned an approval id, else `COMPLETED`; X tools never called at level 2 |
+| Trace | every `AgentStep` is an `AgentEvent`; `GET /api/agent/runs/:id/stream?after=N` (`@Sse`) replays then tails |
+| Approval | atomic `PENDING → APPROVED` claim (second call 400); sends every email, POs → `SENT`, on-order += ordered units, follow-ups scheduled |
+| Supersede | stale same-day pending batch → approval `SUPERSEDED`, untouched DRAFT POs/emails `CANCELLED` |
+| Scheduler | `POST /api/scheduler/{daily-analysis,supplier-followup}` 401 without `x-scheduler-token`; token from `.env` (quoted value is fine) |
+
+Core helpers added in this phase (fixture-tested, 66 core tests): supplier score `0.40P+0.20T+0.25R+0.15F`,
+price-break net benefit with cover/budget gates, robust-z anomaly flags, seven-typed three-way match.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P3-tools.md`. Move the step bodies out of `apps/api/src/agent/agent.service.ts`
-into 27 registered tools, persist each `AgentStep` as an `AgentEvent`, stream them over SSE, route
-denied X calls into `Approval` rows, and make the scheduler and retry path call `runAgent`. Gate:
-`./scripts/verify.sh full` + AC-4 (trace) and AC-6 (approval retry).
+Write `docs/phases/P4-demo.md`. Turn the console into the demo surface: ROI headline, live trace
+streamed from `/api/agent/runs/:id/stream`, approval decision panel with the supersede state, and
+the budget/what-if view. Gate: `./scripts/verify.sh full` + AC-3 and AC-5.

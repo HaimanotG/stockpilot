@@ -184,7 +184,12 @@ export function DecisionPanel({ approval }: { approval: ApprovalDetail }) {
           <div className="space-y-2 p-4">
             <div className="flex items-center gap-2 text-xs text-paper">
               <Icon name="shield" className="h-4 w-4 text-muted" />
-              {approval.status === 'APPROVED' ? 'Approved' : 'Rejected'} by {approval.decidedBy ?? 'owner'}
+              {approval.status === 'APPROVED'
+                ? 'Approved'
+                : approval.status === 'SUPERSEDED'
+                  ? 'Superseded'
+                  : 'Rejected'}{' '}
+              by {approval.decidedBy ?? 'owner'}
             </div>
             {approval.decisionNote && (
               <p className="rounded-lg border border-line-soft bg-white/[0.015] p-2.5 text-[11px] leading-relaxed text-muted">

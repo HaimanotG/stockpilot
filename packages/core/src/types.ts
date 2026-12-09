@@ -319,3 +319,190 @@ export interface BacktestReport {
   capitalFreed: number;
   revenueProtected: number;
 }
+
+// ---------------------------------------------------------------------------
+// Supplier choice (SRS §10.6)
+// ---------------------------------------------------------------------------
+
+export interface SupplierCandidate {
+  supplierId: string;
+  supplierName: string;
+  unitCost: number;
+  /** Freight per order, allocated per unit by `landedUnitCost`. */
+  freightPerOrder?: number;
+  /** Unit cost plus freight per unit; the value that is min-max scaled. */
+  landedCost: number;
+  /** Learned lead time in days. */
+  leadTimeDays: number;
+  /** Smoothed on-time rate, 0–1. */
+  onTimeRate: number;
+  /** Smoothed full-line rate, 0–1. */
+  fillRate: number;
+  moq: number;
+}
+
+export interface RankedSupplier extends SupplierCandidate {
+  score: number;
+}
+
+export interface SupplierChoice {
+  primary: RankedSupplier | null;
+  backup: RankedSupplier | null;
+  ranked: RankedSupplier[];
+}
+
+// ---------------------------------------------------------------------------
+// Price breaks (SRS §10.7)
+// ---------------------------------------------------------------------------
+
+export interface PriceBreakTier {
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface PriceBreakInput {
+  /** Quantity already planned for this order. */
+  q: number;
+  /** Blended daily demand d. */
+  d: number;
+  /** Base (smallest-tier) unit price p0. */
+  basePrice: number;
+  tiers: PriceBreakTier[];
+  /** Annual holding rate h, default 0.20 (an assumption). */
+  holdingRate?: number;
+  /** Owner's maximum cover after the order, in days. */
+  maxCoverDays?: number;
+  /** Order cost must fit this budget when supplied. */
+  budget?: number;
+}
+
+export interface PriceBreakOption {
+  tierQuantity: number;
+  unitPrice: number;
+  extraUnits: number;
+  /** net = T·(p0 − pk) − pk·(h/365)·(e/2)·(e/d) */
+  netBenefit: number;
+  orderCost: number;
+  coverAfterDays: number;
+  recommended: boolean;
+  rejectedReason?: string;
+}
+
+export interface PriceBreakResult {
+  basePrice: number;
+  options: PriceBreakOption[];
+  best: PriceBreakOption | null;
+}
+
+// ---------------------------------------------------------------------------
+// Anomaly detection (SRS §10.8)
+// ---------------------------------------------------------------------------
+
+export interface AnomalyDay {
+  date: string;
+  quantity: number;
+  revenue?: number;
+  openingStock?: number;
+  /** Units received into stock that day. */
+  receiptUnits?: number;
+}
+
+export interface AnomalyInput {
+  sku: string;
+  abcClass?: AbcClass;
+  /** Ascending by date; the last entry is today. */
+  daily: AnomalyDay[];
+  /** Current stock, when the caller has it, for the negative-stock rule. */
+  currentStock?: number;
+}
+
+export type AnomalyType =
+  | 'SALES_SPIKE'
+  | 'SALES_DROP'
+  | 'NEGATIVE_STOCK'
+  | 'UNEXPLAINED_STOCK_JUMP'
+  | 'ZERO_SALES_STREAK';
+
+export interface AnomalyFlag {
+  sku: string;
+  type: AnomalyType;
+  date: string;
+  value: number;
+  reference: number;
+  /** Robust z-score for the sales rules. */
+  z?: number;
+  detail: string;
+}
+
+// ---------------------------------------------------------------------------
+// Three-way match (SRS FR-38)
+// ---------------------------------------------------------------------------
+
+export interface MatchPoLine {
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export interface MatchReceiptLine {
+  sku: string;
+  quantity: number;
+}
+
+export interface MatchInvoiceLine {
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+export type MatchExceptionType =
+  | 'SHORT'
+  | 'OVER'
+  | 'WRONG_ITEM'
+  | 'PRICE_VARIANCE'
+  | 'MISSING_LINE'
+  | 'TOTAL_MISMATCH'
+  | 'DUPLICATE_INVOICE';
+
+export interface MatchException {
+  type: MatchExceptionType;
+  sku?: string;
+  expected?: number;
+  actual?: number;
+  evidence: string;
+}
+
+export interface MatchTolerance {
+  /** Quantity difference allowed; default 0 (exact). */
+  quantityTolerance?: number;
+  /** Unit-price difference allowed, percent; default 0.5. */
+  priceTolerancePct?: number;
+}
+
+export interface MatchInput {
+  poLines: MatchPoLine[];
+  receiptLines: MatchReceiptLine[];
+  invoiceLines: MatchInvoiceLine[];
+  invoiceNumber?: string;
+  seenInvoiceNumbers?: string[];
+  invoiceTotal?: number;
+  tolerance?: MatchTolerance;
+}
+
+export interface MatchLineResult {
+  sku: string;
+  poQty: number;
+  receivedQty: number;
+  invoicedQty: number;
+  poPrice: number;
+  invoicePrice: number;
+  status: 'MATCHED' | 'EXCEPTION';
+}
+
+export interface MatchResult {
+  ok: boolean;
+  lines: MatchLineResult[];
+  exceptions: MatchException[];
+  invoiceTotal: number;
+  expectedTotal: number;
+}

@@ -4,6 +4,10 @@ export * from './demand';
 export * from './lead-time';
 export * from './optimiser';
 export * from './backtest';
+export * from './suppliers';
+export * from './pricebreaks';
+export * from './anomaly';
+export * from './matching';
 export {
   ABC_WEIGHT,
   RISK_WEIGHT,

@@ -1,0 +1,33 @@
+{
+  "input": {
+    "invoiceNumber": "INV-1042",
+    "seenInvoiceNumbers": ["INV-1041"],
+    "invoiceTotal": 1214,
+    "tolerance": { "quantityTolerance": 0, "priceTolerancePct": 0.5 },
+    "poLines": [
+      { "sku": "PER-0001", "quantity": 100, "unitPrice": 10 },
+      { "sku": "PER-0002", "quantity": 50, "unitPrice": 5 },
+      { "sku": "PER-0003", "quantity": 20, "unitPrice": 8 }
+    ],
+    "receiptLines": [
+      { "sku": "PER-0001", "quantity": 80 },
+      { "sku": "PER-0002", "quantity": 50 },
+      { "sku": "PER-0003", "quantity": 20 }
+    ],
+    "invoiceLines": [
+      { "sku": "PER-0001", "quantity": 80, "unitPrice": 10 },
+      { "sku": "PER-0002", "quantity": 50, "unitPrice": 5 },
+      { "sku": "PER-0003", "quantity": 20, "unitPrice": 8.2 }
+    ]
+  },
+  "expected": {
+    "ok": false,
+    "exceptionTypes": ["SHORT", "PRICE_VARIANCE"],
+    "shortSku": "PER-0001",
+    "shortExpected": 100,
+    "shortActual": 80,
+    "priceVarianceSku": "PER-0003",
+    "priceVarianceActual": 8.2,
+    "expectedTotal": 1214
+  }
+}

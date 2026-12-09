@@ -1,21 +1,37 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type MessageEvent,
+} from '@nestjs/common';
+import { createPolicy, runAgent, type AgentStep } from '@stockpilot/agent';
 import {
   addDays,
   detectSupplierDelays,
-  planPurchaseOrders,
   type ProductAnalysis,
   type PurchaseOrderRef,
-  type SupplierOrderPlan,
 } from '@stockpilot/core';
+import { Observable } from 'rxjs';
 import { AiService, type DailyReportInput, type SupplierEmailInput } from '../ai/ai.service';
 import { AnalysisService } from '../analysis/analysis.service';
 import { todayKey } from '../common/dates';
-import { nextPoNumber } from '../common/po-number';
 import { appConfig } from '../config/app-config';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { AgentToolsService } from '../tools/agent-tools.service';
+import { AnalysisPlanner } from './analysis-planner';
 
 type Trigger = 'MANUAL' | 'SCHEDULED' | 'COMMAND' | 'SYSTEM';
+
+/** Last successful observation of a tool in the run history. */
+function lastResult(steps: AgentStep[], tool: string): unknown {
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index];
+    if (step.phase === 'act' && step.tool === tool && step.result !== undefined) return step.result;
+  }
+  return undefined;
+}
 
 class RunRecorder {
   private seq = 0;
@@ -73,6 +89,7 @@ export class AgentService {
     private readonly analysis: AnalysisService,
     private readonly ai: AiService,
     private readonly integrations: IntegrationsService,
+    private readonly tools: AgentToolsService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -222,302 +239,166 @@ export class AgentService {
         status: 'RUNNING',
       },
     });
-    const rec = new RunRecorder(this.prisma, run.id);
-    const ownerName = user?.name ?? 'the owner';
-    const company = user?.company ?? 'Northwind Mart';
+
+    const goal = `Daily replenishment review for ${today}`;
 
     try {
-      // 1. Ingest ------------------------------------------------------------
-      const sheetsMode = this.integrations.getSheets().mode;
-      let inventoryRows = 0;
-      let salesRows = 0;
-      if (sheetsMode === 'real') {
-        const sync = await this.integrations.syncSheets();
-        inventoryRows = sync.productsUpserted;
-        salesRows = sync.salesUpserted;
-        await rec.step(
-          'ingest',
-          'Synced inventory from Google Sheets',
-          `${inventoryRows} products and ${salesRows} sales rows refreshed.`,
-          'success',
-        );
-      } else {
-        [inventoryRows, salesRows] = await Promise.all([
-          this.prisma.product.count({ where: { isActive: true } }),
-          this.prisma.salesRecord.count(),
-        ]);
-        await rec.step(
-          'ingest',
-          'Loaded the seeded spreadsheet mirror',
-          `${inventoryRows} SKUs and ${salesRows.toLocaleString('en-US')} sales rows (demo adapter).`,
-          'info',
-        );
-      }
-
-      // 2. Analyse ----------------------------------------------------------
-      const portfolio = await this.analysis.getPortfolio(true);
-      const { analyses, summary, snapshots } = portfolio;
-      await rec.step(
-        'analyse',
-        `Scored ${summary.skuCount} SKUs`,
-        `${summary.criticalCount} critical · ${summary.highCount} high · ${summary.mediumCount} medium · ${summary.fastMoverCount} fast movers · ${summary.deadStockCount} dead stock.`,
-        summary.criticalCount > 0 ? 'warn' : 'success',
-        {
-          critical: summary.criticalCount,
-          high: summary.highCount,
-          medium: summary.mediumCount,
-          revenueAtRisk: summary.projectedRevenueAtRisk,
-        },
-      );
-
-      // 3. Deterministic recommendations + supplier grouping ----------------
-      const plans = planPurchaseOrders(analyses, today);
-      const units = plans.reduce((total, plan) => total + plan.lines.reduce((t, line) => t + line.quantity, 0), 0);
-      await rec.step(
-        'recommend',
-        `${plans.length} purchase order${plans.length === 1 ? '' : 's'} drafted`,
-        `${units} units · ${money(summary.capitalRequired)} across ${plans.length} supplier${plans.length === 1 ? '' : 's'}. Every quantity came from the reorder engine.`,
-        plans.length ? 'success' : 'info',
-        plans.map((plan) => ({
-          supplier: plan.supplier.name,
-          lines: plan.lines.length,
-          totalValue: plan.totalValue,
-          expectedDelivery: plan.expectedDelivery,
-          belowMinOrderValue: plan.belowMinOrderValue,
-        })),
-      );
-
-      // 4. Supplier delivery exceptions -------------------------------------
-      const delayed = await this.getDelayedOrders(today);
-      if (delayed.length > 0) {
-        await rec.step(
-          'suppliers',
-          `${delayed.length} late supplier order${delayed.length === 1 ? '' : 's'} detected`,
-          delayed.map((d) => `${d.purchaseOrder.poNumber} · ${d.purchaseOrder.supplierName} · ${d.daysLate}d late`).join(' · '),
-          'warn',
-        );
-      } else {
-        await rec.step('suppliers', 'No late supplier orders', 'All open orders are inside their promised window.', 'success');
-      }
-
-      const fastMovers = this.buildFastMovers(analyses, snapshots, today);
-
-      // 5. Gemini narrative --------------------------------------------------
-      const focus = analyses.filter((a) => a.suggestedQty > 0).slice(0, 10);
-      const explanation = await this.ai.explainPortfolio({
-        summary,
-        policy: portfolio.policy,
-        today,
-        company,
-        ownerName,
-        focus,
-        plans,
-        delayedOrders: delayed.map((d) => ({
-          poNumber: d.purchaseOrder.poNumber,
-          supplierName: d.purchaseOrder.supplierName,
-          daysLate: d.daysLate,
-          expectedDelivery: d.purchaseOrder.expectedDelivery,
-        })),
-        fastMovers,
+      const outcome = await runAgent({
+        runId: run.id,
+        goal,
+        registry: this.tools.registry(),
+        planner: new AnalysisPlanner(),
+        policy: createPolicy(),
+        level: 2,
+        onStep: (step) => this.recordStep(run.id, step),
+        fallback: ({ reason }) =>
+          `The run stopped before a verified brief (${reason}). The drafts from the completed steps are still available for review.`,
       });
-      await rec.step(
-        'reason',
-        explanation.headline,
-        `${explanation.narrative} (${this.ai.mode === 'gemini' ? 'Gemini' : 'template'} mode)`,
-        'info',
-        { risks: explanation.risks, actions: explanation.actions },
-      );
 
-      // 6. Draft POs + emails + approval ------------------------------------
-      let approvalId: string | null = null;
-      let emailCount = 0;
-      let poNumbers: string[] = [];
+      const draft = lastResult(outcome.steps, 'draft_purchase_orders') as
+        | {
+            approvalId: string | null;
+            poCount: number;
+            supplierCount: number;
+            units: number;
+            totalValue: number;
+          }
+        | undefined;
+      const summary = lastResult(outcome.steps, 'get_portfolio_summary') as
+        | { critical: number; high: number; medium: number; capitalRequired: number }
+        | undefined;
+      const anomalies = lastResult(outcome.steps, 'find_anomalies') as
+        | { flagCount: number }
+        | undefined;
 
-      if (plans.length > 0) {
-        const approval = await this.prisma.approvalRequest.create({
-          data: {
-            type: 'PURCHASE_ORDERS',
-            status: 'PENDING',
-            title: `Replenishment batch · ${today}`,
-            summary: explanation.headline,
-            rationale: explanation.narrative,
-            runId: run.id,
-            payload: {},
-          },
-        });
-        approvalId = approval.id;
+      const approvalId = draft?.approvalId ?? null;
+      const status = approvalId ? 'WAITING_APPROVAL' : 'COMPLETED';
 
-        const poIds: string[] = [];
-        poNumbers = [];
-        for (const plan of plans) {
-          const poNumber = await nextPoNumber(this.prisma, today);
-          poNumbers.push(poNumber);
-          const po = await this.prisma.purchaseOrder.create({
-            data: {
-              poNumber,
-              supplierId: plan.supplier.id,
-              status: 'DRAFT',
-              totalValue: plan.totalValue,
-              expectedDelivery: new Date(`${plan.expectedDelivery}T00:00:00.000Z`),
-              notes: plan.belowMinOrderValue
-                ? `Below the supplier minimum order value of ${money(plan.supplier.minOrderValue)}.`
-                : null,
-              agentRunId: run.id,
-              approvalId: approval.id,
-              lines: {
-                create: plan.lines.map((line) => ({
-                  productId: line.productId,
-                  sku: line.sku,
-                  name: line.name,
-                  quantity: line.quantity,
-                  unitCost: line.unitCost,
-                  lineTotal: line.lineTotal,
-                })),
-              },
-            },
-          });
-          poIds.push(po.id);
-        }
-
-        const emailInputs: SupplierEmailInput[] = plans.map((plan, index) => ({
-          poNumber: poNumbers[index],
-          supplierName: plan.supplier.name,
-          supplierEmail: plan.supplier.email,
-          expectedDelivery: plan.expectedDelivery,
-          totalValue: plan.totalValue,
-          notes: plan.belowMinOrderValue
-            ? `Note: this order is below your usual minimum of ${money(plan.supplier.minOrderValue)}; we would still like to place it.`
-            : undefined,
-          lines: plan.lines.map((line) => ({
-            sku: line.sku,
-            name: line.name,
-            quantity: line.quantity,
-            unit: line.unit,
-            unitCost: line.unitCost,
-            lineTotal: line.lineTotal,
-          })),
-        }));
-
-        const emails = await this.ai.draftSupplierEmails({
-          ownerName,
-          company,
-          today,
-          orders: emailInputs,
-        });
-        emailCount = emails.length;
-
-        for (let index = 0; index < emails.length; index++) {
-          const email = emails[index];
-          const plan = plans[index];
-          const poId = poIds[index];
-          await this.prisma.supplierEmail.create({
-            data: {
-              supplierId: plan.supplier.id,
-              purchaseOrderId: poId,
-              approvalId: approval.id,
-              toEmail: plan.supplier.email,
-              subject: email.subject,
-              body: email.body,
-              status: 'DRAFT',
-              provider: this.integrations.getMail().mode === 'real' ? 'gmail' : 'demo',
-            },
-          });
-        }
-
-        await this.prisma.approvalRequest.update({
-          where: { id: approval.id },
-          data: {
-            payload: {
-              poIds,
-              poNumbers,
-              emailCount,
-              supplierCount: plans.length,
-              totalValue: summary.capitalRequired,
-              units,
-              risks: explanation.risks,
-              actions: explanation.actions,
-              focusOrder: explanation.focusOrder,
-            },
-          },
-        });
-
-        await rec.step(
-          'approval',
-          'Approval request created',
-          `${poNumbers.join(', ')} · ${emailCount} supplier email${emailCount === 1 ? '' : 's'} drafted. Nothing has been sent.`,
-          'success',
-          { approvalId: approval.id, poNumbers },
-        );
-      }
-
-      // 7. Daily report ------------------------------------------------------
-      const reportInput: DailyReportInput = {
-        company,
-        ownerName,
-        today,
-        summary,
-        focus: focus.map((a) => ({
-          sku: a.sku,
-          name: a.name,
-          risk: a.risk,
-          daysOfCover: a.daysOfCover,
-          suggestedQty: a.suggestedQty,
-          orderValue: a.orderValue,
-          projectedStockoutDate: a.projectedStockoutDate,
-        })),
-        plans: plans.map((plan, index) => ({
-          supplierName: plan.supplier.name,
-          poNumber: poNumbers[index] ?? `PO-${today}`,
-          totalValue: plan.totalValue,
-          lines: plan.lines.length,
-          expectedDelivery: plan.expectedDelivery,
-        })),
-        delayedOrders: delayed.map((d) => ({
-          poNumber: d.purchaseOrder.poNumber,
-          supplierName: d.purchaseOrder.supplierName,
-          daysLate: d.daysLate,
-        })),
-      };
-      const report = await this.ai.dailyReport(reportInput);
-      const savedReport = await this.prisma.report.create({
+      await this.prisma.agentRun.update({
+        where: { id: run.id },
         data: {
-          date: new Date(`${today}T00:00:00.000Z`),
-          type: 'DAILY',
-          title: report.title,
-          markdown: report.markdown,
-          metrics: summary as unknown as object,
-          runId: run.id,
-        },
-      });
-      await rec.step('report', 'Daily report ready', report.title, 'success', { reportId: savedReport.id });
-
-      // 8. Finish ------------------------------------------------------------
-      const status = plans.length > 0 ? 'WAITING_APPROVAL' : 'COMPLETED';
-      await rec.finish(status, {
-        headline: explanation.headline,
-        summary: explanation.narrative,
-        stats: {
-          skuCount: summary.skuCount,
-          critical: summary.criticalCount,
-          high: summary.highCount,
-          medium: summary.mediumCount,
-          plans: plans.length,
-          units,
-          capitalRequired: summary.capitalRequired,
-          emails: emailCount,
-          delayedOrders: delayed.length,
-          reportId: savedReport.id,
-          approvalId,
+          status,
+          finishedAt: new Date(),
+          headline: outcome.text.split('. ')[0] ?? outcome.text,
+          summary: outcome.text,
+          stats: {
+            toolCalls: outcome.toolCalls,
+            modelRequests: outcome.modelRequests,
+            verified: outcome.verified,
+            poCount: draft?.poCount ?? 0,
+            supplierCount: draft?.supplierCount ?? 0,
+            units: draft?.units ?? 0,
+            totalValue: draft?.totalValue ?? 0,
+            critical: summary?.critical ?? 0,
+            high: summary?.high ?? 0,
+            medium: summary?.medium ?? 0,
+            capitalRequired: summary?.capitalRequired ?? 0,
+            anomalies: anomalies?.flagCount ?? 0,
+            approvalId,
+          },
+          plan: {
+            planner: 'deterministic-replenishment',
+            toolCalls: outcome.toolCalls,
+            steps: outcome.steps.map((step) => ({
+              sequence: step.sequence,
+              phase: step.phase,
+              tool: step.tool ?? null,
+              status: step.status,
+            })),
+          },
         },
       });
 
       return this.getRun(run.id);
     } catch (error) {
       this.logger.error(`Analysis run ${run.id} failed`, error as Error);
-      await rec.step('error', 'Run failed', (error as Error).message, 'error');
-      await rec.finish('FAILED', { error: (error as Error).message });
+      const last = await this.prisma.agentEvent.findFirst({
+        where: { runId: run.id },
+        orderBy: { seq: 'desc' },
+        select: { seq: true },
+      });
+      await this.prisma.agentEvent.create({
+        data: {
+          runId: run.id,
+          seq: (last?.seq ?? 0) + 1,
+          phase: 'error',
+          level: 'error',
+          title: 'Run failed',
+          detail: (error as Error).message,
+        },
+      });
+      await this.prisma.agentRun.update({
+        where: { id: run.id },
+        data: { status: 'FAILED', error: (error as Error).message, finishedAt: new Date() },
+      });
       throw error;
     }
+  }
+
+  /** Persist one runtime step as the AgentEvent row the console streams. */
+  private async recordStep(runId: string, step: AgentStep): Promise<void> {
+    await this.prisma.agentEvent.create({
+      data: {
+        runId,
+        seq: step.sequence,
+        phase: step.phase,
+        level: step.status === 'ok' ? 'success' : step.status === 'error' ? 'error' : 'warn',
+        title: step.tool ? `${step.phase} · ${step.tool}` : step.phase,
+        detail: step.error ?? step.notes ?? null,
+        payload: step.args === undefined ? undefined : ({ args: step.args } as object),
+        tool: step.tool ?? null,
+        args: step.args === undefined ? undefined : (step.args as object),
+        resultHash: step.resultHash ?? null,
+        latencyMs: step.latencyMs ?? null,
+        tokens: step.tokens ?? null,
+      },
+    });
+  }
+
+  /** Server-sent events for one run, replaying from `after` and then tailing. */
+  streamRun(runId: string, after = 0): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
+      let cursor = after;
+      let stopped = false;
+
+      const tick = async () => {
+        if (stopped) return;
+        try {
+          const events = await this.prisma.agentEvent.findMany({
+            where: { runId, seq: { gt: cursor } },
+            orderBy: { seq: 'asc' },
+            take: 100,
+          });
+          for (const event of events) {
+            cursor = event.seq;
+            subscriber.next({ data: event });
+          }
+          const run = await this.prisma.agentRun.findUnique({
+            where: { id: runId },
+            select: { status: true },
+          });
+          if (!run) {
+            subscriber.error(new NotFoundException('Run not found'));
+            stopped = true;
+            return;
+          }
+          if (run.status !== 'RUNNING' && events.length === 0) {
+            subscriber.complete();
+            stopped = true;
+          }
+        } catch (error) {
+          subscriber.error(error);
+          stopped = true;
+        }
+      };
+
+      void tick();
+      const timer = setInterval(() => void tick(), 1000);
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    });
   }
 
   // -------------------------------------------------------------------------

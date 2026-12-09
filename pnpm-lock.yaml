@@ -28,6 +28,9 @@ importers:
       '@prisma/client':
         specifier: 6.16.2
         version: 6.16.2(prisma@6.16.2(typescript@5.9.3))(typescript@5.9.3)
+      '@stockpilot/agent':
+        specifier: workspace:*
+        version: link:../../packages/agent
       '@stockpilot/core':
         specifier: workspace:*
         version: link:../../packages/core

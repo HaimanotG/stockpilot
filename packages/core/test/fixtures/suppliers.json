@@ -1,0 +1,44 @@
+{
+  "quantity": 100,
+  "candidates": [
+    {
+      "supplierId": "SUP-A",
+      "supplierName": "Addis Wholesale",
+      "unitCost": 10,
+      "landedCost": 10,
+      "leadTimeDays": 5,
+      "onTimeRate": 0.9,
+      "fillRate": 0.95,
+      "moq": 50
+    },
+    {
+      "supplierId": "SUP-B",
+      "supplierName": "Fast Freight",
+      "unitCost": 12,
+      "landedCost": 12,
+      "leadTimeDays": 3,
+      "onTimeRate": 1,
+      "fillRate": 1,
+      "moq": 50
+    },
+    {
+      "supplierId": "SUP-C",
+      "supplierName": "Budget Supply",
+      "unitCost": 10,
+      "landedCost": 10,
+      "leadTimeDays": 7,
+      "onTimeRate": 0.8,
+      "fillRate": 0.9,
+      "moq": 50
+    }
+  ],
+  "expected": {
+    "primaryId": "SUP-A",
+    "backupId": "SUP-C",
+    "scores": {
+      "SUP-A": 0.8675,
+      "SUP-B": 0.6,
+      "SUP-C": 0.735
+    }
+  }
+}

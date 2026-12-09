@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Sse, type MessageEvent } from '@nestjs/common';
+import { Observable } from 'rxjs';
 import { z } from 'zod';
 import { CurrentUser, type AuthUser } from '../common/current-user.decorator';
 import { parseOrThrow } from '../common/zod';
@@ -36,6 +37,11 @@ export class AgentController {
   @Get('runs/:id')
   run(@Param('id') id: string) {
     return this.agent.getRun(id);
+  }
+
+  @Sse('runs/:id/stream')
+  stream(@Param('id') id: string, @Query('after') after?: string): Observable<MessageEvent> {
+    return this.agent.streamRun(id, Number(after) || 0);
   }
 
   @Get('activity')

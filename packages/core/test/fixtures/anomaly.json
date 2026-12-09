@@ -1,0 +1,183 @@
+{
+  "input": {
+    "sku": "PER-0044",
+    "abcClass": "A",
+    "daily": [
+      {
+        "date": "2026-11-01",
+        "quantity": 7
+      },
+      {
+        "date": "2026-11-02",
+        "quantity": 11
+      },
+      {
+        "date": "2026-11-03",
+        "quantity": 10
+      },
+      {
+        "date": "2026-11-04",
+        "quantity": 12
+      },
+      {
+        "date": "2026-11-05",
+        "quantity": 10
+      },
+      {
+        "date": "2026-11-06",
+        "quantity": 12
+      },
+      {
+        "date": "2026-11-07",
+        "quantity": 7
+      },
+      {
+        "date": "2026-11-08",
+        "quantity": 8
+      },
+      {
+        "date": "2026-11-09",
+        "quantity": 12
+      },
+      {
+        "date": "2026-11-10",
+        "quantity": 11
+      },
+      {
+        "date": "2026-11-11",
+        "quantity": 8
+      },
+      {
+        "date": "2026-11-12",
+        "quantity": 11
+      },
+      {
+        "date": "2026-11-13",
+        "quantity": 13
+      },
+      {
+        "date": "2026-11-14",
+        "quantity": 8
+      },
+      {
+        "date": "2026-11-15",
+        "quantity": 9
+      },
+      {
+        "date": "2026-11-16",
+        "quantity": 8
+      },
+      {
+        "date": "2026-11-17",
+        "quantity": 12
+      },
+      {
+        "date": "2026-11-18",
+        "quantity": 9
+      },
+      {
+        "date": "2026-11-19",
+        "quantity": 12
+      },
+      {
+        "date": "2026-11-20",
+        "quantity": 14
+      },
+      {
+        "date": "2026-11-21",
+        "quantity": 4
+      },
+      {
+        "date": "2026-11-22",
+        "quantity": 10
+      },
+      {
+        "date": "2026-11-23",
+        "quantity": 9
+      },
+      {
+        "date": "2026-11-24",
+        "quantity": 13
+      },
+      {
+        "date": "2026-11-25",
+        "quantity": 10
+      },
+      {
+        "date": "2026-11-26",
+        "quantity": 8
+      },
+      {
+        "date": "2026-11-27",
+        "quantity": 15
+      },
+      {
+        "date": "2026-11-28",
+        "quantity": 5
+      },
+      {
+        "date": "2026-11-29",
+        "quantity": 11
+      },
+      {
+        "date": "2026-11-30",
+        "quantity": 10
+      },
+      {
+        "date": "2026-12-01",
+        "quantity": 9
+      },
+      {
+        "date": "2026-12-02",
+        "quantity": 11
+      },
+      {
+        "date": "2026-12-03",
+        "quantity": 9
+      },
+      {
+        "date": "2026-12-04",
+        "quantity": 60
+      },
+      {
+        "date": "2026-12-05",
+        "quantity": 6
+      },
+      {
+        "date": "2026-12-06",
+        "quantity": 7
+      },
+      {
+        "date": "2026-12-07",
+        "quantity": 11
+      },
+      {
+        "date": "2026-12-08",
+        "quantity": 10
+      },
+      {
+        "date": "2026-12-09",
+        "quantity": 12
+      },
+      {
+        "date": "2026-12-10",
+        "quantity": 10
+      },
+      {
+        "date": "2026-12-11",
+        "quantity": 12
+      },
+      {
+        "date": "2026-12-12",
+        "quantity": 7
+      }
+    ],
+    "currentStock": 40
+  },
+  "expected": {
+    "flagCount": 1,
+    "type": "SALES_SPIKE",
+    "date": "2026-12-04",
+    "minZ": 3.5
+  }
+}

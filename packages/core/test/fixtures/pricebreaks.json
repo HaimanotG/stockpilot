@@ -1,0 +1,33 @@
+{
+  "input": {
+    "q": 100,
+    "d": 5,
+    "basePrice": 10,
+    "tiers": [
+      { "quantity": 100, "unitPrice": 10 },
+      { "quantity": 250, "unitPrice": 9.5 },
+      { "quantity": 500, "unitPrice": 9 }
+    ],
+    "holdingRate": 0.2,
+    "maxCoverDays": 90,
+    "budget": 5000
+  },
+  "expected": {
+    "optionCount": 2,
+    "tier250": {
+      "extraUnits": 150,
+      "netBenefit": 113.29,
+      "orderCost": 2375,
+      "coverAfterDays": 50,
+      "recommended": true
+    },
+    "tier500": {
+      "extraUnits": 400,
+      "netBenefit": 421.1,
+      "orderCost": 4500,
+      "coverAfterDays": 100,
+      "recommended": false
+    },
+    "bestTier": 250
+  }
+}
