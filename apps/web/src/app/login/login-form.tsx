@@ -20,7 +20,7 @@ export function LoginForm() {
     let cancelled = false;
     async function checkSession() {
       try {
-        await apiClient.get('/auth/me');
+        await apiClient.get('/auth/me', { redirectOnUnauthorized: false });
         if (!cancelled) {
           router.replace(next.startsWith('/') ? next : '/dashboard');
         }

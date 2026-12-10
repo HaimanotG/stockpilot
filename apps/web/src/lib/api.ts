@@ -9,14 +9,35 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export type RequestOptions = {
+  /**
+   * Redirect to /login when the API answers 401. Defaults to true; disable it for
+   * calls where an unauthenticated response is expected (e.g. probing /auth/me).
+   */
+  redirectOnUnauthorized?: boolean;
+};
+
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options: RequestOptions = {},
+): Promise<T> {
   const response = await fetch(`/api/backend${path}`, {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-  if (response.status === 401 && typeof window !== 'undefined') {
+  const { redirectOnUnauthorized = true } = options;
+  // Never reload while already on /login: the 401 is the expected "no session"
+  // answer there, and reloading the page would re-trigger the session probe.
+  if (
+    response.status === 401 &&
+    redirectOnUnauthorized &&
+    typeof window !== 'undefined' &&
+    window.location.pathname !== '/login'
+  ) {
     window.location.href = '/login';
   }
 
@@ -34,7 +55,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const apiClient = {
-  get: <T>(path: string) => request<T>('GET', path),
+  get: <T>(path: string, options?: RequestOptions) => request<T>('GET', path, undefined, options),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
+  delete: <T>(path: string, body?: unknown) => request<T>('DELETE', path, body),
 };
