@@ -23,8 +23,9 @@ Session 5a — persist inbound messages and add the exceptions queue. Brief at
 | 3 | Tools + trace + approvals + scheduler wiring | 🟢 green | AC-4, AC-6, AC-7 |
 | 4 | Demo surface — ROI, live trace, approvals, budget | 🟢 green | AC-3, AC-5 |
 | 4b | Decision copilot, inbound simulator, eval suite | 🟢 green | AC-17, AC-11, AC-20 |
+| 4c | Receiving + three-way match + exceptions queue | 🟢 green | FR-37–FR-40, AC-12 |
 | 5a | Inbound triage (persisted messages + exceptions queue) | 🟡 simulator/classifier green; persistence next | AC-8, AC-10, AC-11 |
-| 5b | Receiving + three-way match + exceptions | ⬜ not started | AC-12 |
+| 5b | Persisted receiving documents + partial receipts | 🟡 manual receipt + match green; document upload next | AC-12 |
 | 6 | Telegram + autonomy ladder | ⬜ not started | AC-9, AC-15, AC-19 |
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
 
@@ -120,6 +121,9 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | The reply classifier is the offline default and the eval baseline; Gemini structured output is optional | AC-18 requires the system to work with Gemini disabled, and a deterministic classifier can be measured exactly |
 | 2026-12-10 | Injected instructions set confidence 0 and `intent: OTHER`; they are never applied | AC-11 is a hard rule, not a model judgement |
 | 2026-12-10 | The inbound simulator is a preview only; it writes no rows | Keeps Phase 4b additive and safe; Phase 5a adds the persisted message, undo and audit record |
+| 2026-12-10 | Three-way match compares against **remaining** PO quantity, not the original order | A second partial delivery must not be reported as short against the full order |
+| 2026-12-10 | A dirty match writes exceptions but no stock and no PO status change | FR-39 applies a receipt only after the owner confirms; the match is the gate |
+| 2026-12-10 | Every applied receipt line records a `SupplierDelivery` | FR-39 requires the real lead time and fill rate; this feeds the learned lead time without a separate job |
 
 ---
 
@@ -129,10 +133,11 @@ Phase 4b freezes the intelligence surface.
 | --- | --- |
 | Products / suppliers / stores | 500 / 10 / 1 (`ADD-01 Addis Main`) |
 | Sales rows | 45,000 (90 days × 500) |
-| Snapshots | 45,000 · 342 zero-stock SKU-days |
+| Snapshots | 45,000 · 319 zero-stock SKU-days (2026-12-10 seed) |
 | Supplier terms | 600 (500 primary + 100 alternates, 10 with price tiers) |
-| Deliveries | 3,060 · 2,293 with `actualDays ≠ promisedDays` |
+| Deliveries | 3,067 · includes planted `actualDays ≠ promisedDays` |
 | Planted anomalies | 1 negative on-hand reading, 1 unexplained +40 jump, 1 A-class SKU with 7 zero-sales days |
+| Summary at 2026-12-10 seed | 61 critical · 57 high · 134 medium · capital required $96,315.61 |
 | Determinism | two consecutive seeds give identical counts and sums (verified) |
 
 Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock days exist.
@@ -146,7 +151,7 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 - Inbound triage is simulated end to end but not persisted: no `InboundMessage` rows, no Gmail
   poller, no exceptions queue yet (Phase 5a). The classifier and decision table are final.
 - `find_transfer_options` reports the single-store demo constraint.
-- `threeWayMatch` is core + fixture-tested, but no route/model tool uses it yet (Phase 5b).
+- Receiving accepts manual lines or a typed invoice; photo/PDF extraction (FR-37) is not wired yet.
 - The autonomy ladder exists in `packages/agent/src/policy.ts`; the console does not yet expose a
   level-3 run with a cancellable hold, nor Telegram (Phase 6).
 - The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
@@ -205,7 +210,7 @@ price-break net benefit with cover/budget gates, robust-z anomaly flags, seven-t
 | Contract | Value |
 | --- | --- |
 | ROI endpoint | `roi` inside `GET /api/dashboard`; `GET /api/dashboard/roi.csv` downloads metric/target/assumption rows |
-| Seeded ROI | fill 99.85% vs 97.59% · stockout-days 19 vs 1,465 · inventory −21.5% ($378k → $296k) · capital freed **$81,156.38** · revenue protected **$127,326** · 4/4 targets met |
+| Seeded ROI (2026-12-10 seed) | fill 99.74% vs 97.37% · stockout-days 39 vs 1,614 · inventory −28.2% ($378,984 → $272,080) · capital freed **$106,904.85** · revenue protected **$139,795** · 4/4 targets met. Seed-dependent; re-derive from `/api/dashboard` |
 | A-class fill | 99.90% (target ≥ 98%) |
 | Budget endpoint | `GET /api/analysis/budget?budget=N` → funded {count,units,value,critical}, unfunded counts, every unfunded critical SKU with cheapest option |
 | Budget smoke | budget 50,000 → 57 lines, 9,204 units, **$49,297.53**, 16 critical unfunded; run drafts 6 POs at **$49,899.58** (cap holds) |
@@ -229,6 +234,23 @@ Dashboard components: `apps/web/src/components/{roi-card,budget-planner,live-tra
 | Eval gate | `verify.sh full` runs `pnpm eval`; reply accuracy < 90% or a broken veto fails the build |
 
 Tests: 116 agent cases (`copilot` 21, `eval` 59, `runtime` 36).
+
+---
+
+## Receiving facts (Phase 4c)
+
+| Contract | Value |
+| --- | --- |
+| Routes | `GET /api/receiving/orders`, `GET /api/receiving/orders/:id`, `POST .../preview`, `POST .../apply`, `GET /api/receiving/exceptions?status=`, `POST /api/receiving/exceptions/:id/resolve` |
+| Match basis | remaining PO qty (ordered − received), exact quantity, 0.5% unit-price, invoice-total and duplicate-invoice checks |
+| Clean apply | moves `StockLevel.onHand`, decrements `onOrder`, updates `PurchaseOrderLine.receivedQuantity`, records one `SupplierDelivery` per line, sets `RECEIVED` or `PARTIALLY_RECEIVED` |
+| Dirty apply | persists one `ReceivingException` per discrepancy, writes no stock, returns `applied: false` |
+| Duplicate invoice | `PurchaseOrder.invoiceNumber` is checked across orders; a repeat is rejected |
+| UI | `/receiving`: order picker, editable receipt/invoice lines, preview banner, exception queue with required resolution note |
+
+Smoke: dirty invoice (10 short + 10% price) → `SHORT` + `PRICE_VARIANCE`, `applied: false`, stock
+unchanged, consistency `ok`; clean invoice → `applied: true`, `RECEIVED`, consistency still `ok`; the
+order then leaves the receiving queue. `pnpm db:seed` restores the deterministic demo state.
 
 ---
 

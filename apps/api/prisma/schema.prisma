@@ -37,21 +37,21 @@ model Store {
 }
 
 model Supplier {
-  id              String   @id @default(cuid())
-  code            String   @unique
-  name            String
-  email           String
-  phone           String?
-  leadTimeDays    Int      @default(5)
-  minOrderValue   Float    @default(0)
-  reliabilityScore Float   @default(0.95)
+  id                String   @id @default(cuid())
+  code              String   @unique
+  name              String
+  email             String
+  phone             String?
+  leadTimeDays      Int      @default(5)
+  minOrderValue     Float    @default(0)
+  reliabilityScore  Float    @default(0.95)
   /// Message language: "en" or "am" (SRS FR-44).
-  language        String   @default("en")
+  language          String   @default("en")
   /// Level 3 autonomy requires suppliers on the allow-list (SRS FR-42).
-  allowListed     Boolean  @default(false)
+  allowListed       Boolean  @default(false)
   /// Maximum accepted unit-price increase, in percent (SRS FR-36).
-  priceTolerancePct Float  @default(2)
-  createdAt       DateTime @default(now())
+  priceTolerancePct Float    @default(2)
+  createdAt         DateTime @default(now())
 
   products         Product[]
   supplierProducts SupplierProduct[]
@@ -77,9 +77,9 @@ model Product {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  supplier  Supplier           @relation(fields: [supplierId], references: [id])
-  sales     SalesRecord[]
-  poLines   PurchaseOrderLine[]
+  supplier Supplier            @relation(fields: [supplierId], references: [id])
+  sales    SalesRecord[]
+  poLines  PurchaseOrderLine[]
 
   stockLevels      StockLevel[]
   stockSnapshots   StockSnapshot[]
@@ -93,17 +93,17 @@ model Product {
 /// denormalised; this table holds alternates, price tiers and per-supplier lead times
 /// (SRS FR-25, FR-28).
 model SupplierProduct {
-  id           String  @id @default(cuid())
+  id           String   @id @default(cuid())
   productId    String
   supplierId   String
   unitCost     Float
-  moq          Int     @default(1)
-  packSize     Int     @default(1)
-  leadTimeDays Int     @default(5)
+  moq          Int      @default(1)
+  packSize     Int      @default(1)
+  leadTimeDays Int      @default(5)
   /// [{ "minQty": 50, "unitCost": 2.9 }, ...] (SRS FR-28).
   priceTiers   Json?
-  isPrimary    Boolean @default(false)
-  isActive     Boolean @default(true)
+  isPrimary    Boolean  @default(false)
+  isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
 
   product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -199,17 +199,20 @@ model PurchaseOrder {
   /// Level 3 policy hold: set when a policy-approved send is cancellable (SRS FR-42).
   policyHoldUntil  DateTime?
   receivedValue    Float     @default(0)
+  /// Invoice number captured at receiving; a repeat is a DUPLICATE_INVOICE.
+  invoiceNumber    String?
   agentRunId       String?
   approvalId       String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  supplier    Supplier          @relation(fields: [supplierId], references: [id])
-  agentRun    AgentRun?         @relation(fields: [agentRunId], references: [id])
-  approval    ApprovalRequest?  @relation(fields: [approvalId], references: [id])
-  lines       PurchaseOrderLine[]
-  emails      SupplierEmail[]
-  followUps   DeliveryFollowUp[]
+  supplier            Supplier             @relation(fields: [supplierId], references: [id])
+  agentRun            AgentRun?            @relation(fields: [agentRunId], references: [id])
+  approval            ApprovalRequest?     @relation(fields: [approvalId], references: [id])
+  lines               PurchaseOrderLine[]
+  emails              SupplierEmail[]
+  followUps           DeliveryFollowUp[]
+  receivingExceptions ReceivingException[]
 
   @@index([supplierId])
   @@index([status])
@@ -217,14 +220,16 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderLine {
-  id              String  @id @default(cuid())
-  purchaseOrderId String
-  productId       String
-  sku             String
-  name            String
-  quantity        Float
-  unitCost        Float
-  lineTotal       Float
+  id               String @id @default(cuid())
+  purchaseOrderId  String
+  productId        String
+  sku              String
+  name             String
+  quantity         Float
+  unitCost         Float
+  lineTotal        Float
+  /// Cumulative quantity received across partial deliveries (SRS FR-39).
+  receivedQuantity Float  @default(0)
 
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   product       Product       @relation(fields: [productId], references: [id])
@@ -233,18 +238,18 @@ model PurchaseOrderLine {
 }
 
 model AgentRun {
-  id           String    @id @default(cuid())
-  type         String
-  status       String    @default("RUNNING")
-  trigger      String    @default("MANUAL")
-  commandText  String?
-  summary      String?
-  headline     String?
-  stats        Json?
-  plan         Json?
-  error        String?
-  startedAt    DateTime  @default(now())
-  finishedAt   DateTime?
+  id          String    @id @default(cuid())
+  type        String
+  status      String    @default("RUNNING")
+  trigger     String    @default("MANUAL")
+  commandText String?
+  summary     String?
+  headline    String?
+  stats       Json?
+  plan        Json?
+  error       String?
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
 
   events         AgentEvent[]
   purchaseOrders PurchaseOrder[]
@@ -255,14 +260,14 @@ model AgentRun {
 }
 
 model AgentEvent {
-  id        String   @id @default(cuid())
-  runId     String
-  seq       Int
-  phase     String
-  level     String   @default("info")
-  title     String
-  detail    String?
-  payload   Json?
+  id         String   @id @default(cuid())
+  runId      String
+  seq        Int
+  phase      String
+  level      String   @default("info")
+  title      String
+  detail     String?
+  payload    Json?
   /// Tool-calling trace fields (SRS FR-18): tool name, validated arguments,
   /// a hash of the result, wall time and tokens consumed.
   tool       String?
@@ -270,7 +275,7 @@ model AgentEvent {
   resultHash String?
   latencyMs  Int?
   tokens     Int?
-  createdAt DateTime @default(now())
+  createdAt  DateTime @default(now())
 
   run AgentRun @relation(fields: [runId], references: [id], onDelete: Cascade)
 
@@ -292,7 +297,7 @@ model ApprovalRequest {
   decidedAt    DateTime?
   createdAt    DateTime  @default(now())
 
-  run            AgentRun?        @relation(fields: [runId], references: [id])
+  run            AgentRun?       @relation(fields: [runId], references: [id])
   purchaseOrders PurchaseOrder[]
   emails         SupplierEmail[]
 
@@ -315,8 +320,8 @@ model SupplierEmail {
   sentAt            DateTime?
   createdAt         DateTime  @default(now())
 
-  supplier      Supplier       @relation(fields: [supplierId], references: [id])
-  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  supplier      Supplier         @relation(fields: [supplierId], references: [id])
+  purchaseOrder PurchaseOrder?   @relation(fields: [purchaseOrderId], references: [id])
   approval      ApprovalRequest? @relation(fields: [approvalId], references: [id])
 
   @@index([approvalId])
@@ -353,13 +358,13 @@ model Report {
 }
 
 model Integration {
-  id          String    @id @default(cuid())
-  provider    String    @unique
-  status      String    @default("DEMO_MODE")
+  id           String    @id @default(cuid())
+  provider     String    @unique
+  status       String    @default("DEMO_MODE")
   accountEmail String?
-  detail      String?
-  lastSyncAt  DateTime?
-  updatedAt   DateTime  @updatedAt
+  detail       String?
+  lastSyncAt   DateTime?
+  updatedAt    DateTime  @updatedAt
 }
 
 model Setting {
@@ -367,4 +372,28 @@ model Setting {
   key       String   @unique
   value     Json
   updatedAt DateTime @updatedAt
+}
+
+/// A three-way-match exception (SRS FR-38, FR-40). It holds the evidence the
+/// owner needs and a proposed resolution; resolving requires a note.
+model ReceivingException {
+  id              String    @id @default(cuid())
+  purchaseOrderId String
+  poNumber        String
+  invoiceNumber   String?
+  type            String
+  sku             String?
+  expected        Float?
+  actual          Float?
+  evidence        String
+  proposedAction  String
+  status          String    @default("OPEN")
+  resolutionNote  String?
+  createdAt       DateTime  @default(now())
+  resolvedAt      DateTime?
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([purchaseOrderId])
 }

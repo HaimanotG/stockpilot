@@ -11,6 +11,7 @@ import { IntegrationsModule } from './integrations/integrations.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module';
+import { ReceivingModule } from './receiving/receiving.module';
 import { ReportsModule } from './reports/reports.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { SettingsModule } from './settings/settings.module';
@@ -27,6 +28,7 @@ import { SuppliersModule } from './suppliers/suppliers.module';
     InventoryModule,
     SuppliersModule,
     PurchaseOrdersModule,
+    ReceivingModule,
     IntegrationsModule,
     AiModule,
     AgentModule,
