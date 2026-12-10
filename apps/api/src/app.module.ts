@@ -9,6 +9,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { HealthController } from './health.controller';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { PolicyModule } from './policy/policy.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { PurchaseOrdersModule } from './purchase-orders/purchase-orders.module';
 import { ReceivingModule } from './receiving/receiving.module';
@@ -29,6 +30,7 @@ import { SuppliersModule } from './suppliers/suppliers.module';
     SuppliersModule,
     PurchaseOrdersModule,
     ReceivingModule,
+    PolicyModule,
     IntegrationsModule,
     AiModule,
     AgentModule,

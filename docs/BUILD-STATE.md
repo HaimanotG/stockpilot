@@ -24,7 +24,8 @@ autonomy ladder, level-3 hold, Telegram. Brief at `docs/phases/P5b-autonomy.md`.
 | 4c | Receiving + three-way match + exceptions queue | 🟢 green | FR-37–FR-40, AC-12 |
 | 5a | Persisted inbound triage + apply/undo | 🟢 green (simulator source); Gmail/webhook next | AC-8, AC-10, AC-11 |
 | 5b | Persisted receiving documents + partial receipts | 🟡 manual receipt + match green; document upload next | AC-12 |
-| 6 | Telegram + autonomy ladder | ⬜ not started | AC-9, AC-15, AC-19 |
+| 5c | Autonomy ladder + policy center + 15-min hold | 🟢 green | AC-15, AC-19 |
+| 6 | Telegram channel | ⬜ not started | AC-9 |
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
 
 Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green but stubbed behind a fake · ⚪ cut
@@ -124,6 +125,9 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | Every applied receipt line records a `SupplierDelivery` | FR-39 requires the real lead time and fill rate; this feeds the learned lead time without a separate job |
 | 2026-12-10 | Only an ETA change may auto-apply from an inbound reply; the commercial follow-up still needs approval | FR-35 allows internal undoable updates; an expedite, reroute or reply is outbound |
 | 2026-12-10 | Inbound rows are the source of truth; the simulator writes them, `get_inbox` reads them | Keeps one path for simulator, webhook and future Gmail poller |
+| 2026-12-10 | Level 3 is enforced by `assessPolicy`, not by the UI; the page only mirrors its result | The model and the click path must not be able to widen their own authority |
+| 2026-12-10 | A passing level-3 send is held, not sent; `SCHEDULED` emails are released by cron or the owner | FR-42's cancellable window is real, and the demo can show both cancel and release |
+| 2026-12-10 | Policy uses the supplier's contracted reliability, not the raw last-10 on-time rate | The seeded delivery history is deliberately harsh; the contract score is the commercial fact the owner set |
 
 ---
 
@@ -146,14 +150,14 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 
 ## Known gaps / stubs
 
-- `get_inbox` and `send_telegram` answer honestly that the integration is not configured; the tool
-  names and schemas are final, Phase 5a/6 fills them.
+- `send_telegram` still answers honestly that Telegram is not configured; the tool name and schema
+  are final, Phase 6 fills it.
 - Inbound messages are persisted and actionable; the source is the simulator. A Gmail/webhook
   poller that feeds `InboundMessage` is still missing (the classifier and decision table are final).
 - `find_transfer_options` reports the single-store demo constraint.
 - Receiving accepts manual lines or a typed invoice; photo/PDF extraction (FR-37) is not wired yet.
-- The autonomy ladder exists in `packages/agent/src/policy.ts`; the console does not yet expose a
-  level-3 run with a cancellable hold, nor Telegram (Phase 6).
+- The autonomy ladder is exposed at `/policy` with a level-3 send and a cancellable hold. Telegram
+  is the remaining channel (Phase 6).
 - The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
   the same grounding/verifier path.
 - `GET /api/dashboard` replays 90 days × ~500 SKUs on the request that builds the portfolio; it is
@@ -271,9 +275,25 @@ Smoke: DELAY applied 2026-12-04 → 2026-12-16 with an approval for the expedite
 
 ---
 
+## Policy-center facts (Phase 5c)
+
+| Contract | Value |
+| --- | --- |
+| Setting | `policy-center` `{ level, limits }`; level 0–3, defaults from `DEFAULT_POLICY_CONFIG` |
+| Routes | `GET /api/policy`, `PUT /api/policy`, `POST /api/policy/orders/:id/send`, `.../release`, `.../cancel` |
+| Evaluation | per open order at level 3: per-order cap, daily cap, allow-list, deliveries, reliability, price tolerance |
+| Allowed send | PO `SENT`, `policyHoldUntil = now + holdMinutes`, emails `SCHEDULED`, an `AgentRun` type `POLICY` records why |
+| Cancel | emails `CANCELLED`, PO back to `APPROVED`, hold cleared, `sentAt` null |
+| Release | `getMail().send()` per scheduled email, status `SENT`, `sentAt` + `providerMessageId`; `@Cron` releases expired holds every minute |
+| Observations | policy uses the supplier's contracted `reliabilityScore`; the observed on-time history remains on the scorecard |
+
+Smoke: level 3 send on PO-20261209-007 → allowed, hold 15 min, one `SCHEDULED` email; cancel → back
+to `APPROVED`; send + release → email `SENT` with a provider id, PO `SENT`, hold cleared.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P5b-autonomy.md`. Expose the autonomy ladder: a settings control for level 0–3,
-a level-3 run that can send within caps to an allow-listed supplier with the 15-minute hold
-(`PurchaseOrder.policyHoldUntil` already exists) and a cancel path. Then wire Telegram
-(`send_telegram` is still a stub). Gate: `./scripts/verify.sh full` + AC-9, AC-15, AC-19.
+Write `docs/phases/P6-telegram.md`. Wire `send_telegram` to a bot: long-poll in dev and a webhook
+route in prod, with the approval link deep-linked into `/approvals/:id` and a graceful fallback when
+no token is set. Gate: `./scripts/verify.sh full` + AC-9.
