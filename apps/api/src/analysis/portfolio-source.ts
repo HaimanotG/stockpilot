@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '../generated/prisma/client';
 import { addDays, toDateKey, type ProductSnapshot, type StockPoint } from '@stockpilot/core';
 import { getDefaultStoreId } from '../common/stock';
 

@@ -10,6 +10,7 @@ coverage
 .turbo
 tsconfig.tsbuildinfo
 apps/api/prisma/dev.db
+apps/api/src/generated
 playwright-report
 test-results
 .screenshots

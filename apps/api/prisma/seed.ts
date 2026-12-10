@@ -1,13 +1,16 @@
 /* eslint-disable no-console */
-import { PrismaClient } from '@prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 import { hashSync } from 'bcryptjs';
 import { addDays, analyzePortfolio, type Policy, type ProductSnapshot } from '@stockpilot/core';
 import { templateDailyReport } from '../src/ai/prompts';
+import { PrismaClient } from '../src/generated/prisma/client';
 import { loadProductSnapshots } from '../src/analysis/portfolio-source';
 import { checkStockConsistency, writeStock } from '../src/common/stock';
 import '../src/config/env';
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+});
 
 // ---------------------------------------------------------------------------
 // Deterministic RNG so every demo run tells the same story.
