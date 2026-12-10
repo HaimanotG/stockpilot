@@ -1,10 +1,15 @@
 import { BadRequestException, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { google } from 'googleapis';
-import { appConfig, hasGoogleCredentials, useRealGoogle } from '../config/app-config';
+import {
+  appConfig,
+  hasGoogleCredentials,
+  setGoogleRefreshToken,
+  useRealGoogle,
+} from '../config/app-config';
 import { AnalysisService } from '../analysis/analysis.service';
 import { getDefaultStoreId, writeStock } from '../common/stock';
 import { PrismaService } from '../prisma/prisma.service';
 import { DemoCalendarProvider, GoogleCalendarProvider } from './calendar.provider';
+import { buildConsentUrl, exchangeCode, fetchAccountEmail, persistRefreshToken } from './google-oauth';
 import { DemoMailProvider, GmailProvider } from './mail.provider';
 import { createSheetsProvider } from './sheets.provider';
 import type { CalendarProvider, MailProvider, SheetsProvider } from './types';
@@ -29,18 +34,24 @@ const PROVIDER_LABELS: Record<string, string> = {
 @Injectable()
 export class IntegrationsService implements OnModuleInit {
   private readonly logger = new Logger(IntegrationsService.name);
-  private readonly sheets: SheetsProvider;
-  private readonly mail: MailProvider;
-  private readonly calendar: CalendarProvider;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly analysis: AnalysisService,
-  ) {
-    const real = useRealGoogle();
-    this.sheets = createSheetsProvider(this.prisma, real);
-    this.mail = real ? new GmailProvider() : new DemoMailProvider();
-    this.calendar = real ? new GoogleCalendarProvider() : new DemoCalendarProvider();
+  ) {}
+
+  // Resolved per call: the in-app OAuth callback can flip demo -> real at runtime
+  // without recreating the Nest provider.
+  getSheets(): SheetsProvider {
+    return createSheetsProvider(this.prisma, useRealGoogle());
+  }
+
+  getMail(): MailProvider {
+    return useRealGoogle() ? new GmailProvider() : new DemoMailProvider();
+  }
+
+  getCalendar(): CalendarProvider {
+    return useRealGoogle() ? new GoogleCalendarProvider() : new DemoCalendarProvider();
   }
 
   async onModuleInit(): Promise<void> {
@@ -51,23 +62,11 @@ export class IntegrationsService implements OnModuleInit {
     }
   }
 
-  getSheets(): SheetsProvider {
-    return this.sheets;
-  }
-
-  getMail(): MailProvider {
-    return this.mail;
-  }
-
-  getCalendar(): CalendarProvider {
-    return this.calendar;
-  }
-
   get modes() {
     return {
-      sheets: this.sheets.mode,
-      gmail: this.mail.mode,
-      calendar: this.calendar.mode,
+      sheets: this.getSheets().mode,
+      gmail: this.getMail().mode,
+      calendar: this.getCalendar().mode,
       gemini: appConfig.gemini.apiKey ? 'gemini' : 'template',
     };
   }
@@ -75,6 +74,9 @@ export class IntegrationsService implements OnModuleInit {
   async getStatus(): Promise<IntegrationStatus[]> {
     const rows = await this.prisma.integration.findMany();
     const byProvider = new Map(rows.map((row) => [row.provider, row]));
+    const sheets = this.getSheets();
+    const mail = this.getMail();
+    const calendar = this.getCalendar();
 
     const build = (
       provider: string,
@@ -100,21 +102,21 @@ export class IntegrationsService implements OnModuleInit {
     return [
       build(
         'GOOGLE_SHEETS',
-        this.sheets.mode,
+        sheets.mode,
         'Reading inventory and sales from the configured spreadsheet.',
         'Seeded Postgres is standing in for the spreadsheet. Every sync is recorded; flip GOOGLE_MODE=real to read a live sheet.',
         !appConfig.google.sheetId ? 'GOOGLE_SHEET_ID is not set.' : undefined,
       ),
       build(
         'GMAIL',
-        this.mail.mode,
+        mail.mode,
         'Supplier emails are sent through the Gmail API.',
         'Emails are composed, stored and marked sent locally. No real mail leaves the machine.',
         !hasGoogleCredentials() ? 'Google OAuth credentials are not set.' : undefined,
       ),
       build(
         'GOOGLE_CALENDAR',
-        this.calendar.mode,
+        calendar.mode,
         'Delivery follow-ups are written to Google Calendar.',
         'Follow-up reminders are stored in the database instead of a live calendar.',
         !hasGoogleCredentials() ? 'Google OAuth credentials are not set.' : undefined,
@@ -135,7 +137,7 @@ export class IntegrationsService implements OnModuleInit {
 
   async syncSheets() {
     const startedAt = Date.now();
-    const provider = this.sheets;
+    const provider = this.getSheets();
 
     let inventoryRows = 0;
     let salesRows = 0;
@@ -271,51 +273,66 @@ export class IntegrationsService implements OnModuleInit {
   }
 
   async sendTestEmail(to: string) {
-    const result = await this.mail.send({
+    const mail = this.getMail();
+    const result = await mail.send({
       to,
       subject: 'StockPilot test message',
       body: 'This is a test from StockPilot. If you can read this, the mail integration is wired correctly.',
     });
-    return { ...result, mode: this.mail.mode };
+    return { ...result, mode: mail.mode };
   }
 
   getGoogleAuthUrl(): string {
     if (!appConfig.google.clientId || !appConfig.google.clientSecret) {
       throw new BadRequestException('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET first.');
     }
-    const client = new google.auth.OAuth2(
-      appConfig.google.clientId,
-      appConfig.google.clientSecret,
-      `${appConfig.apiUrl}/api/integrations/google/callback`,
+    return buildConsentUrl();
+  }
+
+  /**
+   * Completes the in-app OAuth consent: exchanges the code, installs the refresh
+   * token for the running process, saves it to .env for restarts, records the
+   * account email on the integration rows, and refreshes their status.
+   */
+  async completeGoogleConnect(code: string): Promise<{ email: string | null; envFile: string | null }> {
+    const { client, refreshToken } = await exchangeCode(code);
+    setGoogleRefreshToken(refreshToken);
+    const envFile = persistRefreshToken(refreshToken);
+    const email = await fetchAccountEmail(client);
+
+    if (email) {
+      await this.prisma.integration.updateMany({
+        where: { provider: { in: ['GOOGLE_SHEETS', 'GMAIL', 'GOOGLE_CALENDAR'] } },
+        data: { accountEmail: email },
+      });
+    }
+
+    await this.refreshIntegrationRows();
+    this.logger.log(
+      `Google account connected${email ? ` as ${email}` : ''}${envFile ? ` (token saved to ${envFile})` : ''}`,
     );
-    return client.generateAuthUrl({
-      access_type: 'offline',
-      prompt: 'consent',
-      scope: [
-        'https://www.googleapis.com/auth/spreadsheets',
-        'https://www.googleapis.com/auth/gmail.send',
-        'https://www.googleapis.com/auth/calendar.events',
-        'https://www.googleapis.com/auth/userinfo.email',
-      ],
-    });
+    return { email, envFile };
   }
 
   async refreshIntegrationRows(): Promise<void> {
+    const sheets = this.getSheets();
+    const mail = this.getMail();
+    const calendar = this.getCalendar();
     const rows: Array<{ provider: string; status: string; detail: string }> = [
       {
         provider: 'GOOGLE_SHEETS',
-        status: this.sheets.mode === 'demo' ? 'DEMO_MODE' : 'CONNECTED',
-        detail: this.sheets.mode === 'demo' ? 'Seeded spreadsheet mirror' : 'Live spreadsheet',
+        status: sheets.mode === 'demo' ? 'DEMO_MODE' : 'CONNECTED',
+        detail: sheets.mode === 'demo' ? 'Seeded spreadsheet mirror' : 'Live spreadsheet',
       },
       {
         provider: 'GMAIL',
-        status: this.mail.mode === 'demo' ? 'DEMO_MODE' : 'CONNECTED',
-        detail: this.mail.mode === 'demo' ? 'Local outbox' : 'Gmail API',
+        status: mail.mode === 'demo' ? 'DEMO_MODE' : 'CONNECTED',
+        detail: mail.mode === 'demo' ? 'Local outbox' : 'Gmail API',
       },
       {
         provider: 'GOOGLE_CALENDAR',
-        status: this.calendar.mode === 'demo' ? 'DEMO_MODE' : 'CONNECTED',
-        detail: this.calendar.mode === 'demo' ? 'Database reminders' : 'Google Calendar',
+        status: calendar.mode === 'demo' ? 'DEMO_MODE' : 'CONNECTED',
+        detail: calendar.mode === 'demo' ? 'Database reminders' : 'Google Calendar',
       },
     ];
 

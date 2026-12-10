@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiClient, ApiError } from '@/lib/api';
 import { Icon } from '@/components/icons';
+import type { IntegrationStatus } from '@/lib/types';
 
 export function PolicyForm({
   policy,
@@ -78,53 +79,122 @@ export function PolicyForm({
   );
 }
 
-export function IntegrationActions({ provider }: { provider: string }) {
+export function IntegrationActions({
+  integration,
+  userEmail,
+}: {
+  integration: IntegrationStatus;
+  userEmail: string;
+}) {
   const router = useRouter();
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [testTo, setTestTo] = useState(userEmail);
+  const provider = integration.provider;
+  const connected = integration.status === 'CONNECTED';
+  const isGoogle = ['GOOGLE_SHEETS', 'GMAIL', 'GOOGLE_CALENDAR'].includes(provider);
 
-  async function run() {
-    setPending(true);
+  async function connect() {
+    setPending('connect');
     setMessage(null);
     setError(null);
     try {
-      if (provider === 'GOOGLE_SHEETS') {
-        const result = await apiClient.post<{ imported?: number; message?: string }>('/integrations/sheets/sync');
-        setMessage(result.message ?? `Synced ${result.imported ?? 0} rows.`);
-        router.refresh();
-      } else if (provider === 'GMAIL') {
-        const result = await apiClient.post<{ messageId: string; provider: string }>('/integrations/test-email', {
-          to: 'owner@northwindmart.com',
-        });
-        setMessage(`Test email sent via ${result.provider} (${result.messageId}).`);
-      } else if (provider === 'GEMINI') {
-        setMessage('Gemini is configured via GEMINI_API_KEY. Template fallback is used when absent.');
-      } else {
-        const result = await apiClient.get<{ url: string }>('/integrations/google/auth-url');
-        setMessage(result.url ? 'OAuth URL generated — open it in a browser to connect Google.' : 'No OAuth client configured.');
-        if (result.url) window.open(result.url, '_blank', 'noopener');
+      const result = await apiClient.get<{ url: string }>('/integrations/google/auth-url');
+      if (!result.url) {
+        setError('No OAuth client configured.');
+        return;
       }
+      // Full-page navigation: Google owns the consent screen and redirects back
+      // to /api/integrations/google/callback.
+      window.location.href = result.url;
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Action failed.');
-    } finally {
-      setPending(false);
+      setError(caught instanceof ApiError ? caught.message : 'Could not start Google sign-in.');
+      setPending(null);
     }
   }
 
-  const labels: Record<string, string> = {
-    GOOGLE_SHEETS: 'Sync now',
-    GMAIL: 'Send test email',
-    GOOGLE_CALENDAR: 'Connect Google',
-    GEMINI: 'Check status',
-  };
+  async function syncSheets() {
+    setPending('sync');
+    setMessage(null);
+    setError(null);
+    try {
+      const result = await apiClient.post<{ imported?: number; message?: string }>('/integrations/sheets/sync');
+      setMessage(result.message ?? `Synced ${result.imported ?? 0} rows.`);
+      router.refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Sync failed.');
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function sendTestEmail() {
+    const to = testTo.trim();
+    if (!to) {
+      setError('Enter a recipient email first.');
+      return;
+    }
+    setPending('test');
+    setMessage(null);
+    setError(null);
+    try {
+      const result = await apiClient.post<{ messageId: string; provider: string }>('/integrations/test-email', {
+        to,
+      });
+      setMessage(`Test email sent to ${to} via ${result.provider} (${result.messageId}).`);
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Could not send the test email.');
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function checkGemini() {
+    setPending('gemini');
+    setMessage('Gemini is configured via GEMINI_API_KEY. Template fallback is used when absent.');
+    setPending(null);
+  }
+
+  const buttons: Array<{ key: string; label: string; run: () => Promise<void> }> = [];
+  if (isGoogle) {
+    buttons.push({ key: 'connect', label: connected ? 'Reconnect' : 'Connect Google', run: connect });
+  }
+  if (provider === 'GOOGLE_SHEETS' && connected) {
+    buttons.push({ key: 'sync', label: 'Sync now', run: syncSheets });
+  }
+  if (provider === 'GMAIL' && connected) {
+    buttons.push({ key: 'test', label: 'Send test email', run: sendTestEmail });
+  }
+  if (provider === 'GEMINI') {
+    buttons.push({ key: 'gemini', label: 'Check status', run: checkGemini });
+  }
 
   return (
-    <div className="text-right">
-      <button onClick={() => void run()} className="btn btn-ghost h-8 text-xs" disabled={pending}>
-        {pending ? 'Working…' : labels[provider] ?? 'Test'}
-        {!pending && <Icon name="arrowUpRight" className="h-3 w-3" />}
-      </button>
+    <div className="flex flex-col items-end gap-1.5">
+      {provider === 'GMAIL' && connected && (
+        <input
+          type="email"
+          value={testTo}
+          onChange={(event) => setTestTo(event.target.value)}
+          className="input h-7 w-[220px] text-[11px]"
+          placeholder="you@gmail.com"
+          aria-label="Test email recipient"
+        />
+      )}
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {buttons.map((button) => (
+          <button
+            key={button.key}
+            onClick={() => void button.run()}
+            className="btn btn-ghost h-8 text-xs"
+            disabled={pending !== null}
+          >
+            {pending === button.key ? 'Working…' : button.label}
+            {pending !== button.key && <Icon name="arrowUpRight" className="h-3 w-3" />}
+          </button>
+        ))}
+      </div>
       {message && <div className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-ok">{message}</div>}
       {error && <div className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-critical">{error}</div>}
     </div>

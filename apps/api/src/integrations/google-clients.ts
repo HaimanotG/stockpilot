@@ -1,14 +1,14 @@
 import { google } from 'googleapis';
-import { appConfig } from '../config/app-config';
+import { appConfig, getGoogleRefreshToken } from '../config/app-config';
 
-/** OAuth2 client backed by the long-lived refresh token from the setup script. */
+/** OAuth2 client backed by the long-lived refresh token from the setup script or in-app connect. */
 export function googleAuth() {
   const auth = new google.auth.OAuth2(
     appConfig.google.clientId,
     appConfig.google.clientSecret,
     `${appConfig.apiUrl}/api/integrations/google/callback`,
   );
-  auth.setCredentials({ refresh_token: appConfig.google.refreshToken });
+  auth.setCredentials({ refresh_token: getGoogleRefreshToken() });
   return auth;
 }
 

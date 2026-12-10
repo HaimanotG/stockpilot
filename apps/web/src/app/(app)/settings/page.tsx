@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { apiGet } from '@/lib/api-server';
 import { dateTime } from '@/lib/format';
-import type { AgentStatus, IntegrationsResponse, IntegrationStatus } from '@/lib/types';
+import type { AgentStatus, IntegrationsResponse, IntegrationStatus, SessionUser } from '@/lib/types';
 import { Card, SectionLabel, StatusBadge } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
 import { IntegrationActions, PolicyForm } from './settings-forms';
@@ -15,13 +15,19 @@ const PROVIDER_ICON: Record<string, IconName> = {
   GEMINI: 'brain',
 };
 
-export default async function SettingsPage() {
-  const [integrations, status, policy] = await Promise.all([
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ google?: string }>;
+}) {
+  const [{ google }, integrations, status, policy, { user }] = await Promise.all([
+    searchParams,
     apiGet<IntegrationsResponse>('/integrations'),
     apiGet<AgentStatus>('/agent/status'),
     apiGet<{ policy: { safetyStockDays: number; reviewPeriodDays: number; riskHorizonDays: number } }>(
       '/settings/policy',
     ),
+    apiGet<{ user: SessionUser }>('/auth/me'),
   ]);
 
   return (
@@ -34,6 +40,17 @@ export default async function SettingsPage() {
           demo mode otherwise. The engine is identical in both modes.
         </p>
       </div>
+
+      {google === 'connected' && (
+        <div className="rounded-lg border border-ok/30 bg-ok/[0.06] px-4 py-3 text-[11px] leading-relaxed text-ok">
+          Google account connected. Sheets, Gmail and Calendar now use the live APIs.
+        </div>
+      )}
+      {google === 'error' && (
+        <div className="rounded-lg border border-critical/30 bg-critical/[0.06] px-4 py-3 text-[11px] leading-relaxed text-critical">
+          Google sign-in did not complete. Re-run Connect Google and approve all requested scopes.
+        </div>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <Card className="h-fit overflow-hidden">
@@ -56,13 +73,16 @@ export default async function SettingsPage() {
                     <StatusBadge status={integration.status} />
                   </div>
                   <p className="mt-0.5 max-w-md text-[11px] leading-relaxed text-muted">{integration.detail}</p>
+                  {integration.accountEmail && (
+                    <div className="mt-0.5 font-mono text-[9px] text-faint">{integration.accountEmail}</div>
+                  )}
                   {integration.lastSyncAt && (
                     <div className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-faint">
                       last sync {dateTime(integration.lastSyncAt)}
                     </div>
                   )}
                 </div>
-                <IntegrationActions provider={integration.provider} />
+                <IntegrationActions integration={integration} userEmail={user.email} />
               </div>
             ))}
           </div>

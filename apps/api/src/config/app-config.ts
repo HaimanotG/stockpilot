@@ -62,8 +62,22 @@ export const appConfig = {
   autoSendApprovedEmails: bool(process.env.AUTO_SEND_APPROVED_EMAILS, true),
 };
 
+// The in-app OAuth callback can install a fresh refresh token at runtime, so the
+// connect button works without editing .env and restarting the API.
+let runtimeRefreshToken = '';
+
+export function setGoogleRefreshToken(token: string): void {
+  runtimeRefreshToken = token.trim();
+}
+
+export function getGoogleRefreshToken(): string {
+  return runtimeRefreshToken || appConfig.google.refreshToken;
+}
+
 export function hasGoogleCredentials(): boolean {
-  return Boolean(appConfig.google.clientId && appConfig.google.clientSecret && appConfig.google.refreshToken);
+  return Boolean(
+    appConfig.google.clientId && appConfig.google.clientSecret && getGoogleRefreshToken(),
+  );
 }
 
 /** True when real Google APIs should be used for a given provider. */

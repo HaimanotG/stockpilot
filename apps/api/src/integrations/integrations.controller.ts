@@ -1,5 +1,8 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
+import { appConfig } from '../config/app-config';
+import { Public } from '../common/public.decorator';
 import { parseOrThrow } from '../common/zod';
 import { IntegrationsService } from './integrations.service';
 
@@ -20,6 +23,33 @@ export class IntegrationsController {
   @Get('google/auth-url')
   authUrl() {
     return { url: this.integrations.getGoogleAuthUrl() };
+  }
+
+  /**
+   * OAuth redirect target. Public because the browser arrives from Google with
+   * no session cookie; success/failure is reported to the settings page.
+   */
+  @Public()
+  @Get('google/callback')
+  async googleCallback(
+    @Query('code') code: string | undefined,
+    @Query('error') error: string | undefined,
+    @Res() response: Response,
+  ): Promise<void> {
+    const destination = (result: 'connected' | 'error') =>
+      `${appConfig.webUrl}/settings?google=${result}`;
+
+    if (error || !code) {
+      response.redirect(destination('error'));
+      return;
+    }
+
+    try {
+      await this.integrations.completeGoogleConnect(code);
+      response.redirect(destination('connected'));
+    } catch {
+      response.redirect(destination('error'));
+    }
   }
 
   @Post('sheets/sync')
