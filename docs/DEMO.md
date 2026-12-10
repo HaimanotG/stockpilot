@@ -11,7 +11,7 @@ Every number on screen is produced by `packages/core` or `apps/api`; the model n
 
 ```bash
 cp .env.example .env
-pnpm setup
+pnpm run setup
 pnpm dev
 ```
 
@@ -108,7 +108,10 @@ decision.
 ## 7. The autonomy ladder (≈75s) — `/policy`
 
 - The four levels, the six limits and the hard blocks (payments, new suppliers, terms, deletes).
-- Set **level 3**, then **Send in policy** on an allow-listed order inside the caps.
+- Set **level 3**, then **Send in policy** on an allow-listed order inside the caps. Do this on a
+  fresh seed, **before** approving a large batch: the daily cap counts every order sent today, and a
+  full-capital approval fills it — the page shows that reason honestly. Raise the cap if you want to
+  send afterwards.
 - The order is `SENT` with a **15-minute hold**, the email is `SCHEDULED`, and a `POLICY` run records
   exactly which limits passed.
 - **Cancel hold** → back to `APPROVED`, emails cancelled. Send again, then **Release now** → the mail
@@ -151,7 +154,7 @@ pnpm db:seed
 
 The seed is deterministic: 500 SKUs, 10 suppliers, 45,000 sales rows and ~3,000 delivery observations.
 If you received stock or ran an approval during the demo, run the seed once more so the starting risk
-counts match `/dashboard`. `docker compose down -v && pnpm setup` is the full reset.
+counts match `/dashboard`. `docker compose down -v && pnpm run setup` is the full reset.
 
 ---
 

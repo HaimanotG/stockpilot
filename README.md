@@ -74,12 +74,13 @@ The v1.2 surfaces on top of the v1.0 loop:
 ```bash
 git clone <repo> stockpilot && cd stockpilot
 cp .env.example .env
-pnpm setup
+pnpm run setup
 pnpm dev
 ```
 
-`pnpm setup` installs dependencies, builds the core engine, starts Postgres on
-`localhost:5433`, pushes the schema, and seeds the demo dataset.
+`pnpm run setup` installs dependencies, builds the core engine, starts Postgres on
+`localhost:5433`, pushes the schema, and seeds the demo dataset. (Use `pnpm run setup`,
+not `pnpm setup` — the bare form is a pnpm built-in and does not run the script.)
 
 Then open **http://localhost:3000** and sign in:
 
@@ -388,5 +389,6 @@ refusals and prompt-injection detection.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design and flows (v1.0 as built)
 - [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md) — Google, Gemini, Scheduler setup
 - [`docs/DEMO.md`](docs/DEMO.md) — the twelve-minute walkthrough
+- [`docs/SUBMISSION.md`](docs/SUBMISSION.md) — what is real vs simulated, evidence, next
 - [`docs/BUILD-STATE.md`](docs/BUILD-STATE.md) — live handoff, phase status and contracts
 - [`docs/phases/`](docs/phases/) — one executed brief per phase

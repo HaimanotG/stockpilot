@@ -5,10 +5,10 @@ Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
 **Git:** baseline `cdda102`, P0 `d7417bf`, P1 `3c83007`, P2 `f69cfc3`, P3 `0aa2173`, P4 `2ea8efa`,
-P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`, P6 `c730e9d`, P7a `b416c78`; Phase 7b
-ships with this file (latest commit in `git log`).
-**Current phase:** Phase 7b complete (Gmail-shaped ingest, demo guide, README). Next: Phase 8 —
-final audit: fresh `setup`, full demo script, submission notes. Brief at `docs/phases/P8-audit.md`.
+P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`, P6 `c730e9d`, P7a `b416c78`;
+Phase 7b and the Phase 8 audit ship with this file (latest commit in `git log`).
+**Current phase:** v1.2 complete and audited. Next work, if any, is the backlog in
+`docs/SUBMISSION.md` — start with a scheduled Gmail mailbox poller.
 
 ---
 
@@ -30,6 +30,7 @@ final audit: fresh `setup`, full demo script, submission notes. Brief at `docs/p
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
 | 7a | Delivery-note extraction (template + optional vision) | 🟢 green | FR-37 |
 | 7b | Gmail-shaped inbound webhook + demo guide | 🟢 green | FR-29–FR-32 |
+| 8 | Clean-volume audit, reset fix, submission notes | 🟢 green | NFR-8, AC-1 |
 
 Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green but stubbed behind a fake · ⚪ cut
 
@@ -138,6 +139,8 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | An unresolved SKU blocks apply until the owner maps it | FR-37 requires owner confirmation; guessing a SKU is a stock error |
 | 2026-12-10 | Inbound ingest and the simulator share one classifier and one apply path | A webhook must not be a second, weaker way into the agent |
 | 2026-12-10 | `messageId` is the dedupe key; a replay returns the stored row | Gmail retries; double-ingesting a delay could move a date twice |
+| 2026-12-10 | The documented setup command is `pnpm run setup` | `pnpm setup` is a pnpm built-in and silently does not run the workspace script |
+| 2026-12-10 | A full-capital approval consumes the daily level-3 cap | The cap is real money sent today, not a per-batch rule; the page shows the reason |
 
 ---
 
@@ -356,9 +359,21 @@ Smoke: a delay email against `PO-20261126-001` classified DELAY at 0.92, applied
 
 ---
 
+## Audit facts (Phase 8)
+
+| Finding | Resolution |
+| --- | --- |
+| `pnpm setup` is a pnpm built-in and shadowed the package script | all instructions now use `pnpm run setup`; proven on an empty volume |
+| the seed did not clear `ReceivingDocument`, `ReceivingException`, `InboundMessage`, `TelegramMessage` | cleared first; one seed after a receiving demo restores 61 / 57 / 134 / 96,315.61 |
+| the level-3 daily cap blocks a send after a full-capital approval | correct behaviour; DEMO.md says to show it on a fresh seed or raise the cap |
+
+Verified: `pnpm run setup` on an empty volume, `pnpm build` exit 0, `verify.sh full` green, all 13
+screens 200, analysis → approval → send → receipt, delay apply, Telegram brief.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P8-audit.md`. From a clean clone run `pnpm setup`, `pnpm build` and
-`./scripts/verify.sh full`; walk `docs/DEMO.md` end to end and fix any broken step; check every README
-number against `/api/dashboard`; then write the submission summary (what is real, what is simulated,
-what is next). Gate: `./scripts/verify.sh full` + `pnpm build` on the clean setup.
+There is no required next phase. If continuing, pick from `docs/SUBMISSION.md`: a scheduled Gmail
+mailbox poller (reuse `InboundMessage` + the classifier), multipart document upload, or multi-store
+transfer. Gate for any of them: `./scripts/verify.sh full` + `pnpm build`.
