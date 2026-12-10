@@ -133,6 +133,7 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | A passing level-3 send is held, not sent; `SCHEDULED` emails are released by cron or the owner | FR-42's cancellable window is real, and the demo can show both cancel and release |
 | 2026-12-10 | Policy uses the supplier's contracted reliability, not the raw last-10 on-time rate | The seeded delivery history is deliberately harsh; the contract score is the commercial fact the owner set |
 | 2026-12-10 | Telegram shares one handler between the webhook and the console simulator | AC-9/AC-19 can be demonstrated offline, and a real token changes delivery only, not behaviour |
+| 2026-12-10 | Inbound Telegram updates use long-polling when no webhook is registered | A local API has no public URL, so the bot could send but never receive commands; polling and the webhook feed the same handler |
 | 2026-12-10 | Telegram approval calls the same atomic `approve` as the console | A tap on both channels cannot send twice (AC-6) |
 | 2026-12-10 | Extraction produces candidates only; the three-way match and `apply` are unchanged | FR-37 is an input path, not a second way to move stock |
 | 2026-12-10 | The template document is composed from the PO, never invented | A demo price or quantity must trace to a real order line |
@@ -308,9 +309,11 @@ to `APPROVED`; send + release → email `SENT` with a provider id, PO `SENT`, ho
 
 | Contract | Value |
 | --- | --- |
-| Mode | `real` with `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`; otherwise `demo` records every message |
-| Routes | `GET /api/telegram/status`, `POST /api/telegram/{brief,alert,inbound,photo}`, public `POST /api/telegram/webhook` (optional secret header) |
-| Commands | `/start` `/help` `/status` `/approvals` `/approve <id>` `/reject <id> [reason]` |
+| Mode | `real` with `TELEGRAM_BOT_TOKEN` and a selected chat; otherwise `demo` records every message |
+| Chat | console picker (`Setting: telegram-chat`) → `TELEGRAM_CHAT_ID` → demo id; only the selected chat may run commands |
+| Routes | `GET /api/telegram/status`, `GET /api/telegram/chats`, `PUT|DELETE /api/telegram/chat`, `POST /api/telegram/{brief,alert,inbound,photo}`, public `POST /api/telegram/webhook` (optional secret header) |
+| Commands | `/start` `/help` `/status` `/approvals` `/approve <id>` `/reject <id> [reason]`; any other text is answered by the read-only copilot (`runCopilot`) with its tool citations |
+| Buttons | The brief carries **Approve / Reject / Open console**; Approve opens a confirmation card and only **Confirm** calls `ApprovalsService.approve`, so a stray tap cannot approve |
 | Approve | calls `ApprovalsService.approve`; the atomic claim makes a second tap return "already decided" |
 | Alert | `POST /alert { supplierName, days }` → affected/critical counts from `riskOf` |
 | Photo | records an IN `PHOTO` row and points to `/receiving` |

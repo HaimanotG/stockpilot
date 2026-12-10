@@ -19,6 +19,10 @@ pnpm dev
 - API: http://localhost:4000/api/health
 - Login: `owner@northwindmart.com` / `demo1234`
 
+In a second terminal, `pnpm smoke` should be all green. Credential setup (Gemini,
+Telegram, Google) and the full demo-day checklist are in
+[`DEMO-READINESS.md`](DEMO-READINESS.md).
+
 `/api/health` should show `"database":"up"`. `"ai":"template"` and `"google":"auto"` are fine —
 the demo runs with or without external credentials.
 
@@ -125,6 +129,10 @@ decision.
 - **Daily brief**: risk counts, capital required and the pending approval, all from the live engine.
 - **Delay alert**: affected and critical counts for a supplier slip.
 - `/approvals`, `/approve <id>`, `/reject <id>` — the approval path is the console's atomic claim.
+- **Approve / Reject / Open console** buttons on the brief; Approve asks for a second tap before
+  the batch executes, so a stray tap never moves stock.
+- **Ask a question** in plain language, e.g. "why is SKU-102 critical?" or "what if Polar slips
+  5 days?" — the same grounded copilot answers with citations.
 - **Photograph a delivery note** files it and points at `/receiving`.
 
 Without `TELEGRAM_BOT_TOKEN` every message is recorded and shown in the thread; with a token the same

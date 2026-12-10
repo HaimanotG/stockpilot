@@ -48,11 +48,15 @@ https://www.googleapis.com/auth/userinfo.email
 3. Go to *APIs & Services → OAuth consent screen*, choose **External**, add your
    own Google account as a **Test user**.
 4. Go to *Credentials → Create credentials → OAuth client ID → Web application*.
-5. Add this authorised redirect URI (the helper script listens here):
+5. Add these authorised redirect URIs:
 
    ```
-   http://localhost:53682/oauth2callback
+   http://localhost:53682/oauth2callback        # CLI bootstrap (google:auth)
+   http://localhost:4000/api/integrations/google/callback   # in-app Connect button
    ```
+
+   The second URI must match `API_PUBLIC_URL`; in production use
+   `https://<api-host>/api/integrations/google/callback`.
 
 6. Copy the client id and secret into `.env`:
 
@@ -61,7 +65,22 @@ https://www.googleapis.com/auth/userinfo.email
    GOOGLE_CLIENT_SECRET="...."
    ```
 
-### 2.2 Get a refresh token
+### 2.2 Connect from the app
+
+With the client id and secret in `.env`, restart the API once, then open
+**Settings → Integrations** and click **Connect Google** on the Gmail, Sheets or
+Calendar row. The same button appears on all three because they share one OAuth
+token. Google returns to `GET /api/integrations/google/callback`, which:
+
+- exchanges the code for a refresh token,
+- installs it in the running process (no restart needed),
+- writes `GOOGLE_REFRESH_TOKEN` into `.env` so the connection survives a restart,
+- records the Google account email on the integration rows.
+
+If the consent screen returns without a refresh token, revoke prior access at
+<https://myaccount.google.com/permissions> and click Connect again.
+
+### 2.3 CLI bootstrap (alternative)
 
 ```bash
 pnpm --filter @stockpilot/api google:auth
@@ -156,7 +175,10 @@ Emails are only sent **after approval**. Both purchase-order emails and delivery
 chase emails go through the same provider.
 
 To test the connection from `/settings`, click **Send test email**; it posts to
-`POST /api/integrations/test-email` and reports the provider and message id.
+`POST /api/integrations/test-email` and reports the provider and message id. The
+recipient defaults to the signed-in user's email and is editable in the row. If
+the row says **Connect Google**, sign in first (see §2.2) — Gmail only sends; the
+read scope is requested for the future mailbox poller.
 
 ---
 

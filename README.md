@@ -40,8 +40,8 @@ The v1.2 surfaces on top of the v1.0 loop:
 - **Receiving from a document**: a photographed or emulated delivery note is extracted
   with per-field confidence, unresolved SKUs need owner confirmation, and the unchanged
   three-way match decides whether stock moves.
-- **Telegram**: daily brief, delay alerts, approvals and photographed notes, with the
-  same atomic approval as the console.
+- **Telegram**: daily brief with one-tap approvals behind a confirm step, delay alerts,
+  photographed notes and plain-language questions answered by the cited copilot.
 - **ROI backtest and an agent evaluation suite** with a numeric-grounding verifier.
 
 ---
@@ -263,7 +263,7 @@ Policy can also be edited live at `/settings`; changes invalidate the analysis c
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | empty | Live Bot API delivery; empty records demo messages |
-| `TELEGRAM_CHAT_ID` | `demo-owner` | Destination chat |
+| `TELEGRAM_CHAT_ID` | empty | Fallback destination chat; the console picker (Telegram → Config) overrides it |
 | `TELEGRAM_WEBHOOK_SECRET` | empty | Optional `x-telegram-bot-api-secret-token` |
 | `INBOUND_WEBHOOK_SECRET` | empty | Optional `x-inbound-secret` on the email ingest route |
 | `GEMINI_API_KEY` | empty | Enables Gemini text and delivery-note vision |
@@ -329,6 +329,9 @@ token-guarded scheduler and the two webhooks requires the `sp_token` cookie.
 | `POST` | `/policy/orders/:id/release` | Release a held send |
 | `POST` | `/policy/orders/:id/cancel` | Cancel a held send |
 | `GET` | `/telegram/status` | Mode, thread, counts |
+| `GET` | `/telegram/chats` | Chats seen in the thread or via getUpdates |
+| `PUT` | `/telegram/chat` | Save the delivery chat (stored in `Setting`) |
+| `DELETE` | `/telegram/chat` | Drop it and fall back to `TELEGRAM_CHAT_ID` |
 | `POST` | `/telegram/brief` | Send the daily brief |
 | `POST` | `/telegram/alert` | Send a supplier delay alert |
 | `POST` | `/telegram/inbound` | Run a bot command |
@@ -357,6 +360,8 @@ See `docs/ARCHITECTURE.md` for the full design and `docs/SRS.md` for requirement
 pnpm --filter @stockpilot/core test
 pnpm --filter @stockpilot/agent test
 pnpm eval                  # 59-case copilot/classifier evaluation
+pnpm smoke                 # read-only check of a running stack (API + 13 screens)
+pnpm smoke:full            # analyse → approve → inbox apply (then pnpm db:seed)
 ```
 
 The core suite covers demand blending (with stockout censoring), learned lead times,
@@ -365,6 +370,80 @@ classification, supplier ranking, budget optimisation, the three-way match and t
 backtest. The agent suite covers the runtime, the verifier, the policy ladder, the
 copilot and the reply classifier; `pnpm eval` measures intent routing, grounding
 refusals and prompt-injection detection.
+
+---
+
+## Deployment
+
+The stack runs on GCP's Always Free allowance: two Cloud Run services, an external
+free-tier Postgres, and Cloud Scheduler. GCP has no free Postgres (Cloud SQL starts
+around $8/mo), so the database lives on Neon or Supabase.
+
+| Piece | Where | Free allowance (verify at provisioning) |
+| --- | --- | --- |
+| Web console | Cloud Run | 2M req, 180k vCPU-s, 360k GiB-s per month |
+| API | Cloud Run | shared with the above |
+| Postgres 16 | Neon / Supabase | 0.5 GB, autosuspend when idle |
+| Daily + follow-up jobs | Cloud Scheduler | 3 jobs per billing account |
+| Secrets | Secret Manager | 6 versions, 10k reads per month |
+
+A billing account is required even at $0. Set the database URL in `.env`, then:
+
+```bash
+PROJECT_ID=my-project ./scripts/deploy-gcp.sh
+```
+
+The script enables the APIs, pushes secrets from `.env` into Secret Manager, builds
+both images with Cloud Build, deploys the API, redeploys the web console against the
+API URL, and creates the two scheduler jobs. Add `RUN_DB_SETUP=1` to run `db:push`
+and `db:seed` against the remote database in the same pass:
+
+```bash
+PROJECT_ID=my-project RUN_DB_SETUP=1 ./scripts/deploy-gcp.sh
+```
+
+To build locally instead (the image build needs the repo root as context):
+
+```bash
+docker build -f Dockerfile.api -t stockpilot-api .
+docker build -f Dockerfile.web --build-arg API_INTERNAL_URL=http://localhost:4000 -t stockpilot-web .
+```
+
+### What behaves differently in the cloud
+
+- **`API_INTERNAL_URL` is baked at build time.** The `/api/backend` rewrite lives in
+  the Next build output, so the web image must be rebuilt if the API URL changes.
+  `scripts/deploy-gcp.sh` orders the two deploys to handle this. You do not need a
+  rebuild for API *redeploys* — a Cloud Run URL is stable per service.
+- **Cloud Run scales to zero, so the in-process cron is off.** The script sets
+  `SCHEDULER_ENABLED=false` and lets Cloud Scheduler hit the token-guarded endpoints.
+  The level-3 15-minute hold releases on the next request instead of exactly on time.
+- **The disk is ephemeral.** Connecting Google from the console writes the refresh
+  token to `.env`, which does not survive a restart. Connect locally, then put the
+  token in Secret Manager (`GOOGLE_REFRESH_TOKEN`) and redeploy.
+- **Two services, one origin.** Brains stay on the API; the browser only talks to the
+  web service, which proxies `/api/backend/*`. Set `COOKIE_SECURE=true` (the script
+  does) because both public URLs are HTTPS.
+- **Connection count matters.** Each Cloud Run instance keeps its own pool, so with
+  `--max-instances 4` you can open a few dozen connections. Use Neon's pooled
+  connection string, or keep `max-instances` low.
+- **Artifact Registry is 0.5 GB free.** Two images are roughly 350 MB compressed.
+  Prune old versions if you deploy often:
+
+  ```bash
+  cat > cleanup.json <<'JSON'
+  [{"name":"delete-old","action":{"type":"Delete"},"condition":{"olderThan":"14d","tagState":"any"}}]
+  JSON
+  gcloud artifacts repositories set-cleanup-policies stockpilot \
+    --location=us-central1 --policy=cleanup.json
+  ```
+
+- **No Docker on GCP?** A single `e2-micro` VM in `us-central1` (1 GB RAM, 30 GB disk)
+  is the only way to keep Postgres on GCP for free: run the compose stack plus a TLS
+  proxy there. Budget for swap; Next, Nest and Postgres together are tight in 1 GB.
+
+For a pure-portfolio demo on other free tiers, Vercel (web) + Render or Fly (API) +
+Neon (database) works with the same code; keep `API_INTERNAL_URL` pointed at the API.
 
 ---
 
@@ -388,6 +467,7 @@ refusals and prompt-injection detection.
 - [`docs/SRS-v1.2-GAP-ANALYSIS.md`](docs/SRS-v1.2-GAP-ANALYSIS.md) — v1.0 → v1.2 delta and build plan
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design and flows (v1.0 as built)
 - [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md) — Google, Gemini, Scheduler setup
+- [`docs/DEMO-READINESS.md`](docs/DEMO-READINESS.md) — verified status, credential setup, smoke tests, demo-day checklist
 - [`docs/DEMO.md`](docs/DEMO.md) — the twelve-minute walkthrough
 - [`docs/SUBMISSION.md`](docs/SUBMISSION.md) — what is real vs simulated, evidence, next
 - [`docs/BUILD-STATE.md`](docs/BUILD-STATE.md) — live handoff, phase status and contracts
