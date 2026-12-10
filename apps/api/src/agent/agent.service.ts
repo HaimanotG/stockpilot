@@ -5,7 +5,7 @@ import {
   NotFoundException,
   type MessageEvent,
 } from '@nestjs/common';
-import { createPolicy, runAgent, type AgentStep } from '@stockpilot/agent';
+import { CopilotPlanner, createPolicy, runAgent, type AgentStep } from '@stockpilot/agent';
 import {
   addDays,
   detectSupplierDelays,
@@ -223,6 +223,110 @@ export class AgentService {
     }
 
     return { intent, run: result };
+  }
+
+  // -------------------------------------------------------------------------
+  // Run: decision copilot (read-only, cited)
+  // -------------------------------------------------------------------------
+
+  async runCopilot(text: string) {
+    const question = text.trim();
+    if (question.length < 3) throw new BadRequestException('Question text is required');
+
+    const suppliers = await this.prisma.supplier.findMany({ select: { name: true } });
+    const run = await this.prisma.agentRun.create({
+      data: {
+        type: 'COPILOT',
+        trigger: 'COMMAND',
+        commandText: question,
+        status: 'RUNNING',
+      },
+    });
+
+    const planner = new CopilotPlanner({
+      question,
+      suppliers: suppliers.map((supplier) => supplier.name),
+    });
+
+    try {
+      const outcome = await runAgent({
+        runId: run.id,
+        goal: question,
+        registry: this.tools.registry(),
+        planner,
+        policy: createPolicy(),
+        level: 1,
+        onStep: (step) => this.recordStep(run.id, step),
+        fallback: ({ reason }) =>
+          `I could not build a grounded answer this run (${reason}). Ask about a budget, a supplier delay, a SKU, a price break, an anomaly or open orders.`,
+      });
+
+      const citations = outcome.steps
+        .filter((step) => step.phase === 'act' && step.status === 'ok' && step.tool)
+        .map((step) => ({
+          callId: `call-${step.sequence}`,
+          tool: step.tool as string,
+          args: step.args ?? {},
+          resultHash: step.resultHash ?? null,
+        }));
+
+      await this.prisma.agentRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'COMPLETED',
+          finishedAt: new Date(),
+          headline: outcome.text.split('. ')[0] ?? outcome.text,
+          summary: outcome.text,
+          stats: {
+            intent: planner.intent,
+            toolCalls: outcome.toolCalls,
+            modelRequests: outcome.modelRequests,
+            verified: outcome.verified,
+            citations: citations.length,
+          },
+          plan: {
+            planner: 'deterministic-copilot',
+            intent: planner.intent,
+            steps: outcome.steps.map((step) => ({
+              sequence: step.sequence,
+              phase: step.phase,
+              tool: step.tool ?? null,
+              status: step.status,
+            })),
+          },
+        },
+      });
+
+      return {
+        intent: planner.intent,
+        answer: outcome.text,
+        verified: outcome.verified,
+        citations,
+        run: await this.getRun(run.id),
+      };
+    } catch (error) {
+      this.logger.error(`Copilot run ${run.id} failed`, error as Error);
+      const last = await this.prisma.agentEvent.findFirst({
+        where: { runId: run.id },
+        orderBy: { seq: 'desc' },
+        select: { seq: true },
+      });
+      await this.prisma.agentEvent.create({
+        data: {
+          runId: run.id,
+          seq: (last?.seq ?? 0) + 1,
+          phase: 'error',
+          level: 'error',
+          title: 'Copilot run failed',
+          detail: (error as Error).message,
+        },
+      });
+      await this.prisma.agentRun.update({
+        where: { id: run.id },
+        data: { status: 'FAILED', error: (error as Error).message, finishedAt: new Date() },
+      });
+      throw error;
+    }
   }
 
   // -------------------------------------------------------------------------

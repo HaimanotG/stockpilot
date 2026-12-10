@@ -30,3 +30,18 @@ export {
   ScriptedPlanner,
   type KeywordRoute,
 } from './fake-planner';
+export {
+  CopilotPlanner,
+  composeCopilotAnswer,
+  detectCopilotPlan,
+  type CopilotIntent,
+  type CopilotOptions,
+  type CopilotPlan,
+} from './copilot';
+export {
+  classifySupplierReply,
+  containsInjection,
+  type ReplyClassification,
+  type ReplyFields,
+  type ReplyIntent,
+} from './classify';

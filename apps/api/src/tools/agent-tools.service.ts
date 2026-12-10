@@ -331,32 +331,60 @@ export class AgentToolsService {
         'simulate_delay',
         'R',
         'Which SKUs turn critical if a supplier slips by N days.',
-        z.object({ supplierId: z.string(), days: z.number().int().min(1).max(60) }),
+        z.object({
+          supplierId: z.string().optional(),
+          supplierName: z.string().optional(),
+          days: z.number().int().min(1).max(60),
+        }),
         z.object({
           supplierId: z.string(),
+          supplierName: z.string(),
           days: z.number(),
           affectedSkus: z.array(z.string()),
+          affectedCount: z.number(),
           newCritical: z.array(
-            z.object({ sku: z.string(), daysOfCover: z.number(), riskAfter: z.string() }),
+            z.object({
+              sku: z.string(),
+              daysOfCover: z.number(),
+              shortfallDays: z.number(),
+              riskAfter: z.string(),
+            }),
           ),
+          newCriticalCount: z.number(),
         }),
         async (args) => {
+          const supplier = args.supplierId
+            ? await this.prisma.supplier.findUnique({ where: { id: args.supplierId } })
+            : args.supplierName
+              ? await this.prisma.supplier.findFirst({
+                  where: { name: { contains: args.supplierName, mode: 'insensitive' } },
+                })
+              : null;
+          if (!supplier) {
+            throw new Error(
+              `No supplier matched ${args.supplierId ?? args.supplierName ?? 'the request'}`,
+            );
+          }
           const portfolio = await this.analysis.getPortfolio();
           const affected = portfolio.analyses.filter(
-            (analysis) => analysis.supplier.id === args.supplierId,
+            (analysis) => analysis.supplier.id === supplier.id,
           );
           const newCritical = affected
             .map((analysis) => ({
               sku: analysis.sku,
               daysOfCover: round2(analysis.daysOfCover - args.days),
+              shortfallDays: round2(Math.max(0, args.days - analysis.daysOfCover)),
               riskAfter: riskOf(analysis.daysOfCover - args.days, analysis.leadTimeLearnedDays),
             }))
             .filter((line) => line.riskAfter === 'CRITICAL');
           return {
-            supplierId: args.supplierId,
+            supplierId: supplier.id,
+            supplierName: supplier.name,
             days: args.days,
             affectedSkus: affected.map((analysis) => analysis.sku),
+            affectedCount: affected.length,
             newCritical,
+            newCriticalCount: newCritical.length,
           };
         },
       ),
@@ -451,7 +479,10 @@ export class AgentToolsService {
         'get_supplier_scorecard',
         'R',
         'On-time rate, fill rate, actual lead time and variability for one supplier.',
-        z.object({ supplierId: z.string() }),
+        z.object({
+          supplierId: z.string().optional(),
+          supplierName: z.string().optional(),
+        }),
         z.object({
           supplierId: z.string(),
           supplierName: z.string(),
@@ -463,12 +494,20 @@ export class AgentToolsService {
           reliabilityScore: z.number(),
         }),
         async (args) => {
-          const supplier = await this.prisma.supplier.findUnique({
-            where: { id: args.supplierId },
-          });
-          if (!supplier) throw new Error(`No supplier with id ${args.supplierId}`);
+          const supplier = args.supplierId
+            ? await this.prisma.supplier.findUnique({ where: { id: args.supplierId } })
+            : args.supplierName
+              ? await this.prisma.supplier.findFirst({
+                  where: { name: { contains: args.supplierName, mode: 'insensitive' } },
+                })
+              : null;
+          if (!supplier) {
+            throw new Error(
+              `No supplier matched ${args.supplierId ?? args.supplierName ?? 'the request'}`,
+            );
+          }
           const deliveries = await this.prisma.supplierDelivery.findMany({
-            where: { supplierId: args.supplierId },
+            where: { supplierId: supplier.id },
             orderBy: { receivedAt: 'desc' },
             take: 10,
           });

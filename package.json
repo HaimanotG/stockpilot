@@ -8,6 +8,7 @@
     "dev": "pnpm --filter @stockpilot/core build && pnpm -r --parallel --if-present --filter \"./apps/*\" dev",
     "build": "pnpm --filter @stockpilot/core build && pnpm --filter @stockpilot/api build && pnpm --filter @stockpilot/web build",
     "test": "pnpm --filter @stockpilot/core test",
+    "eval": "pnpm --filter @stockpilot/agent eval",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "db:push": "pnpm --filter @stockpilot/api db:push",

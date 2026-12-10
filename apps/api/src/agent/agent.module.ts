@@ -5,11 +5,12 @@ import { IntegrationsModule } from '../integrations/integrations.module';
 import { ToolsModule } from '../tools/tools.module';
 import { AgentController } from './agent.controller';
 import { AgentService } from './agent.service';
+import { InboxSimulatorService } from './inbox-simulator.service';
 
 @Module({
   imports: [AiModule, AnalysisModule, IntegrationsModule, ToolsModule],
   controllers: [AgentController],
-  providers: [AgentService],
+  providers: [AgentService, InboxSimulatorService],
   exports: [AgentService],
 })
 export class AgentModule {}

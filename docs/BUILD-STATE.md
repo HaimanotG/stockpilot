@@ -5,9 +5,11 @@ Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
 **Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code `d7417bf`, Phase 1 `3c83007`,
-Phase 2 `f69cfc3`, Phase 3 `0aa2173`; Phase 4 ships with this file (latest commit in `git log`).
-**Current phase:** Phase 4 complete (ROI, budget what-if, live trace). Next: Session 5a
-(inbound triage) — brief at `docs/phases/P5a-inbound.md`.
+Phase 2 `f69cfc3`, Phase 3 `0aa2173`, Phase 4 `2ea8efa`; Phase 4b ships with this file (latest
+commit in `git log`).
+**Current phase:** Phase 4b complete (decision copilot, inbound simulator, 59-case eval). Next:
+Session 5a — persist inbound messages and add the exceptions queue. Brief at
+`docs/phases/P5a-inbound.md`.
 
 ---
 
@@ -20,10 +22,11 @@ Phase 2 `f69cfc3`, Phase 3 `0aa2173`; Phase 4 ships with this file (latest commi
 | 2 | Agent runtime — registry, loop, verifier, policy | 🟢 green | `verify.sh full` |
 | 3 | Tools + trace + approvals + scheduler wiring | 🟢 green | AC-4, AC-6, AC-7 |
 | 4 | Demo surface — ROI, live trace, approvals, budget | 🟢 green | AC-3, AC-5 |
-| 5a | Inbound triage | ⬜ not started | AC-8, AC-10, AC-11 |
+| 4b | Decision copilot, inbound simulator, eval suite | 🟢 green | AC-17, AC-11, AC-20 |
+| 5a | Inbound triage (persisted messages + exceptions queue) | 🟡 simulator/classifier green; persistence next | AC-8, AC-10, AC-11 |
 | 5b | Receiving + three-way match + exceptions | ⬜ not started | AC-12 |
 | 6 | Telegram + autonomy ladder | ⬜ not started | AC-9, AC-15, AC-19 |
-| 7 | Copilot + evaluation suite | ⬜ not started | AC-17, AC-20 |
+| 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
 
 Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green but stubbed behind a fake · ⚪ cut
 
@@ -66,6 +69,20 @@ Phase 4 freezes the value surface.
 - **SSE framing** — a finished run ends with `event: done`; the browser must not reconnect to a
   terminal run.
 
+Phase 4b freezes the intelligence surface.
+
+- **Copilot answers are composed, not generated** — `composeCopilotAnswer()` emits only fields from
+  the run's tool results; the loop's verifier must return `verified: true` before the answer is
+  stored. Adding an intent means adding a composer branch and an eval case.
+- **Copilot is read-only** — level 1, no D or X tool. A question may not draft, send or change data.
+- **Reply classifier contract** — `{ intent, confidence, fields, suspicious, rationale }` for the
+  eight SRS intents. Below `0.70`, or `suspicious`, the caller must open an exception and change
+  nothing (FR-35, AC-10, AC-11). The 24 labelled eval cases are the regression baseline.
+- **Evaluation gate** — `pnpm eval` runs in `verify.sh full`; a change that lowers reply accuracy
+  below 90% or breaks a policy veto is a failed build, not a note.
+- **Simulator writes nothing** — `/agent/inbox/simulate` is a decision preview; persisted inbound
+  rows and undo arrive in Phase 5a.
+
 ---
 
 ## Decisions taken
@@ -98,6 +115,11 @@ Phase 4 freezes the value surface.
 | 2026-12-09 | SRS §16 q2 answered: the supplier **simulator** is the demo supplier; a real Gmail mailbox is optional, not required | Keeps the recorded demo offline and reproducible; a real mailbox would add credentials and flakiness for no acceptance gain |
 | 2026-12-09 | Budget drafts take PO lines **risk-first until the cash runs out**, not "every SKU the optimiser funded" | The optimiser prices an option, a PO line is pack-rounded and can be larger; line-level admission is the only way AC-5's cap holds |
 | 2026-12-09 | ROI compares revenue at **unit price** for the extra units sold (not margin) | The SRS says "revenue protected"; margin is already reflected in capital freed. Label the number as revenue |
+| 2026-12-10 | The copilot is a deterministic router over read tools, not a free-form chat | Makes AC-17 citations reproducible and keeps the verifier meaningful; live Gemini can replace the `Planner` behind the same interface |
+| 2026-12-10 | Copilot answers never compute a new number or percentage | Any derived figure (e.g. "12% fewer") would be ungrounded; the engine returns the raw counts and the composer prints them |
+| 2026-12-10 | The reply classifier is the offline default and the eval baseline; Gemini structured output is optional | AC-18 requires the system to work with Gemini disabled, and a deterministic classifier can be measured exactly |
+| 2026-12-10 | Injected instructions set confidence 0 and `intent: OTHER`; they are never applied | AC-11 is a hard rule, not a model judgement |
+| 2026-12-10 | The inbound simulator is a preview only; it writes no rows | Keeps Phase 4b additive and safe; Phase 5a adds the persisted message, undo and audit record |
 
 ---
 
@@ -121,8 +143,12 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 
 - `get_inbox` and `send_telegram` answer honestly that the integration is not configured; the tool
   names and schemas are final, Phase 5a/6 fills them.
+- Inbound triage is simulated end to end but not persisted: no `InboundMessage` rows, no Gmail
+  poller, no exceptions queue yet (Phase 5a). The classifier and decision table are final.
 - `find_transfer_options` reports the single-store demo constraint.
 - `threeWayMatch` is core + fixture-tested, but no route/model tool uses it yet (Phase 5b).
+- The autonomy ladder exists in `packages/agent/src/policy.ts`; the console does not yet expose a
+  level-3 run with a cancellable hold, nor Telegram (Phase 6).
 - The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
   the same grounding/verifier path.
 - `GET /api/dashboard` replays 90 days × ~500 SKUs on the request that builds the portfolio; it is
@@ -190,9 +216,26 @@ Dashboard components: `apps/web/src/components/{roi-card,budget-planner,live-tra
 
 ---
 
+## Phase 4b facts (copilot + triage + eval)
+
+| Contract | Value |
+| --- | --- |
+| Copilot route | `POST /api/agent/copilot { text }` → `{ intent, answer, verified, citations[], run }` |
+| Copilot intents | BUDGET, DELAY, SKU_WHY, PRICE_BREAK, SUPPLIER, ANOMALY, OPEN_ORDERS, PORTFOLIO |
+| Copilot safety | level 1, read tools only; answer composed from result fields; verifier must return `verified: true` |
+| Reply classifier | `classifySupplierReply()` → 8 intents + `OTHER`; injection → confidence 0, `suspicious: true` |
+| Inbound preview | `POST /api/agent/inbox/simulate { persona }`; 8 personas; writes nothing |
+| Eval suite | `pnpm eval` → 59 deterministic checks; 24 labelled replies, 100% on the reference set |
+| Eval gate | `verify.sh full` runs `pnpm eval`; reply accuracy < 90% or a broken veto fails the build |
+
+Tests: 116 agent cases (`copilot` 21, `eval` 59, `runtime` 36).
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P5a-inbound.md`. Inbound triage (FR-29…FR-36): supplier email → inbound message
-→ parsed lines → approval or auto-apply per the autonomy ladder, using `get_inbox`/`read_message`/
-`extract_order_lines`/`apply_message` behind the existing approval data. Gate:
-`./scripts/verify.sh full` + AC-8, AC-10, AC-11.
+Write `docs/phases/P5a-inbound.md`. Persist the simulator's output: add `InboundMessage` (+ line
+extraction), a Gmail/webhook poller behind the existing `get_inbox`/`read_message` tools, and an
+exceptions queue UI that shows `suspicious: true` and low-confidence replies with the source text.
+Reuse `classifySupplierReply()` and the decision table unchanged. Gate: `./scripts/verify.sh full` +
+AC-8, AC-10, AC-11.
