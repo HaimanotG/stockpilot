@@ -409,6 +409,21 @@ docker build -f Dockerfile.api -t stockpilot-api .
 docker build -f Dockerfile.web --build-arg API_INTERNAL_URL=http://localhost:4000 -t stockpilot-web .
 ```
 
+### No credit card? Vercel + Render + Neon
+
+Cloud Run requires a billing account even at $0. If you cannot attach a card, the
+same code runs on three card-free tiers: Vercel Hobby (web), Render free (API,
+Docker), and Neon free (Postgres). `render.yaml` provisions the API, and
+`pnpm deploy:free` pushes the schema and seeds the remote database:
+
+```bash
+DATABASE_URL="postgresql://...neon.tech/neondb?sslmode=require" pnpm deploy:free
+```
+
+Both hosts sleep when idle, so the first request is slow and the daily job needs a
+warm-up ping. Full runbook, env values and troubleshooting:
+[docs/DEPLOY-FREE-TIER.md](docs/DEPLOY-FREE-TIER.md).
+
 ### What behaves differently in the cloud
 
 - **`API_INTERNAL_URL` is baked at build time.** The `/api/backend` rewrite lives in
@@ -442,8 +457,8 @@ docker build -f Dockerfile.web --build-arg API_INTERNAL_URL=http://localhost:400
   is the only way to keep Postgres on GCP for free: run the compose stack plus a TLS
   proxy there. Budget for swap; Next, Nest and Postgres together are tight in 1 GB.
 
-For a pure-portfolio demo on other free tiers, Vercel (web) + Render or Fly (API) +
-Neon (database) works with the same code; keep `API_INTERNAL_URL` pointed at the API.
+For a pure-portfolio demo on other free tiers, use the Vercel + Render + Neon
+path above; the app code is identical, only `API_INTERNAL_URL` changes.
 
 ---
 

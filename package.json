@@ -17,7 +17,8 @@
     "db:seed": "pnpm --filter @stockpilot/core build && pnpm --filter @stockpilot/api db:seed",
     "db:studio": "pnpm --filter @stockpilot/api db:studio",
     "setup": "pnpm install && pnpm --filter @stockpilot/core build && pnpm db:up && sleep 3 && pnpm db:push && pnpm db:seed",
-    "deploy:gcp": "bash scripts/deploy-gcp.sh"
+    "deploy:gcp": "bash scripts/deploy-gcp.sh",
+    "deploy:free": "bash scripts/deploy-free-tier.sh"
   },
   "engines": {
     "node": ">=20.9"

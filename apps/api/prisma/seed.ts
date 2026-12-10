@@ -786,11 +786,16 @@ async function main() {
 
     if (['SENT', 'APPROVED'].includes(plan.status)) {
       // Units the supplier now owes us: on-order, through the single stock writer.
-      await prisma.$transaction(async (tx) => {
-        for (const line of lines) {
-          await writeStock(tx, idBySku.get(line.draft.sku)!, { onOrderDelta: line.quantity });
-        }
-      });
+      // writeStock issues several queries per line, so the default 5s interactive
+      // transaction limit is too tight against a remote database.
+      await prisma.$transaction(
+        async (tx) => {
+          for (const line of lines) {
+            await writeStock(tx, idBySku.get(line.draft.sku)!, { onOrderDelta: line.quantity });
+          }
+        },
+        { timeout: 30_000, maxWait: 10_000 },
+      );
     }
 
     if (plan.status === 'SENT' || plan.status === 'RECEIVED') {

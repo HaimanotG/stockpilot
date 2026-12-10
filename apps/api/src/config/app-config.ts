@@ -20,7 +20,11 @@ export const appConfig = {
   // API_PORT wins locally; managed platforms (Cloud Run, Render, Fly) inject PORT.
   port: num(process.env.API_PORT ?? process.env.PORT, 4000),
   webUrl: str(process.env.WEB_PUBLIC_URL, 'http://localhost:3000'),
-  apiUrl: str(process.env.API_PUBLIC_URL, 'http://localhost:4000'),
+  // Render injects RENDER_EXTERNAL_URL, so the Google OAuth callback URL is
+  // correct without an extra dashboard step.
+  apiUrl:
+    str(process.env.API_PUBLIC_URL) ||
+    str(process.env.RENDER_EXTERNAL_URL, 'http://localhost:4000'),
   jwtSecret: str(process.env.JWT_SECRET, 'stockpilot-development-secret-change-me'),
   cookieSecure: bool(process.env.COOKIE_SECURE, false),
   cookieName: 'sp_token',

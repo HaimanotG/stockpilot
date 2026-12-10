@@ -1,0 +1,72 @@
+# Render Blueprint for the StockPilot API (free plan, no card required).
+#
+# The web console lives on Vercel and the database on Neon/Supabase — see
+# docs/DEPLOY-FREE-TIER.md. Deploy with: Render Dashboard > New > Blueprint.
+#
+# The API listens on 8080 (Dockerfile.api). Render's free web service gets
+# 512 MB and sleeps after 15 minutes idle, so keep SCHEDULER_ENABLED=true and
+# add an external warm-up ping if you need the daily analysis to fire on time.
+
+services:
+  - type: web
+    name: stockpilot-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile.api
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Both public URLs are HTTPS (Vercel + onrender.com).
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: GOOGLE_MODE
+        value: auto
+      - key: APP_TIMEZONE
+        value: Africa/Addis_Ababa
+      - key: SCHEDULER_TIMEZONE
+        value: Africa/Addis_Ababa
+      # Render keeps instances warm while traffic arrives, so the in-process
+      # cron works here (unlike Cloud Run, which scales to zero).
+      - key: SCHEDULER_ENABLED
+        value: "true"
+
+      # --- required, prompted at blueprint creation -----------------------
+      - key: DATABASE_URL
+        sync: false
+      - key: WEB_PUBLIC_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+      # --- generated once by Render ---------------------------------------
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SCHEDULER_TOKEN
+        generateValue: true
+
+      # --- optional integrations (add later in the dashboard) -------------
+      - key: GOOGLE_CLIENT_ID
+        value: ""
+      - key: GOOGLE_CLIENT_SECRET
+        value: ""
+      - key: GOOGLE_REFRESH_TOKEN
+        value: ""
+      - key: GOOGLE_SHEET_ID
+        value: ""
+      - key: GOOGLE_CALENDAR_ID
+        value: primary
+      - key: TELEGRAM_BOT_TOKEN
+        value: ""
+      - key: TELEGRAM_CHAT_ID
+        value: ""
+      - key: TELEGRAM_WEBHOOK_SECRET
+        value: ""
+      - key: INBOUND_WEBHOOK_SECRET
+        value: ""
+      - key: SEED_OWNER_EMAIL
+        value: owner@northwindmart.com
+      - key: SEED_OWNER_PASSWORD
+        value: demo1234
