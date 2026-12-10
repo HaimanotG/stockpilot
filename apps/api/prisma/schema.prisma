@@ -58,6 +58,7 @@ model Supplier {
   purchaseOrders   PurchaseOrder[]
   emails           SupplierEmail[]
   deliveries       SupplierDelivery[]
+  inboundMessages  InboundMessage[]
 }
 
 model Product {
@@ -213,6 +214,7 @@ model PurchaseOrder {
   emails              SupplierEmail[]
   followUps           DeliveryFollowUp[]
   receivingExceptions ReceivingException[]
+  InboundMessage      InboundMessage[]
 
   @@index([supplierId])
   @@index([status])
@@ -396,4 +398,32 @@ model ReceivingException {
 
   @@index([status])
   @@index([purchaseOrderId])
+}
+
+/// One inbound supplier message and the decision the agent made about it
+/// (SRS FR-29–FR-36). Rows arrive from the simulator, a webhook or a poller.
+model InboundMessage {
+  id              String    @id @default(cuid())
+  supplierId      String?
+  purchaseOrderId String?
+  poNumber        String?
+  fromEmail       String
+  subject         String
+  body            String
+  intent          String
+  confidence      Float
+  suspicious      Boolean   @default(false)
+  fields          Json?
+  decision        Json?
+  appliedChange   Json?
+  status          String    @default("UNREAD")
+  source          String    @default("simulator")
+  receivedAt      DateTime  @default(now())
+  processedAt     DateTime?
+
+  supplier      Supplier?      @relation(fields: [supplierId], references: [id])
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+
+  @@index([status])
+  @@index([receivedAt])
 }

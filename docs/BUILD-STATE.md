@@ -4,12 +4,10 @@
 Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
-**Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code `d7417bf`, Phase 1 `3c83007`,
-Phase 2 `f69cfc3`, Phase 3 `0aa2173`, Phase 4 `2ea8efa`; Phase 4b ships with this file (latest
-commit in `git log`).
-**Current phase:** Phase 4b complete (decision copilot, inbound simulator, 59-case eval). Next:
-Session 5a — persist inbound messages and add the exceptions queue. Brief at
-`docs/phases/P5a-inbound.md`.
+**Git:** baseline `cdda102`, P0 `d7417bf`, P1 `3c83007`, P2 `f69cfc3`, P3 `0aa2173`, P4 `2ea8efa`,
+P4b `e0c0460`, P4c `61b8ad9`; Phase 5a ships with this file (latest commit in `git log`).
+**Current phase:** Phase 5a complete (persisted inbound triage with apply/undo). Next: Phase 5b —
+autonomy ladder, level-3 hold, Telegram. Brief at `docs/phases/P5b-autonomy.md`.
 
 ---
 
@@ -24,7 +22,7 @@ Session 5a — persist inbound messages and add the exceptions queue. Brief at
 | 4 | Demo surface — ROI, live trace, approvals, budget | 🟢 green | AC-3, AC-5 |
 | 4b | Decision copilot, inbound simulator, eval suite | 🟢 green | AC-17, AC-11, AC-20 |
 | 4c | Receiving + three-way match + exceptions queue | 🟢 green | FR-37–FR-40, AC-12 |
-| 5a | Inbound triage (persisted messages + exceptions queue) | 🟡 simulator/classifier green; persistence next | AC-8, AC-10, AC-11 |
+| 5a | Persisted inbound triage + apply/undo | 🟢 green (simulator source); Gmail/webhook next | AC-8, AC-10, AC-11 |
 | 5b | Persisted receiving documents + partial receipts | 🟡 manual receipt + match green; document upload next | AC-12 |
 | 6 | Telegram + autonomy ladder | ⬜ not started | AC-9, AC-15, AC-19 |
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
@@ -81,8 +79,8 @@ Phase 4b freezes the intelligence surface.
   nothing (FR-35, AC-10, AC-11). The 24 labelled eval cases are the regression baseline.
 - **Evaluation gate** — `pnpm eval` runs in `verify.sh full`; a change that lowers reply accuracy
   below 90% or breaks a policy veto is a failed build, not a note.
-- **Simulator writes nothing** — `/agent/inbox/simulate` is a decision preview; persisted inbound
-  rows and undo arrive in Phase 5a.
+- **Simulator writes nothing on the preview path** — since 5a it persists an `InboundMessage`, but no
+  stock, PO date or email changes until `apply` is called.
 
 ---
 
@@ -120,10 +118,12 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | Copilot answers never compute a new number or percentage | Any derived figure (e.g. "12% fewer") would be ungrounded; the engine returns the raw counts and the composer prints them |
 | 2026-12-10 | The reply classifier is the offline default and the eval baseline; Gemini structured output is optional | AC-18 requires the system to work with Gemini disabled, and a deterministic classifier can be measured exactly |
 | 2026-12-10 | Injected instructions set confidence 0 and `intent: OTHER`; they are never applied | AC-11 is a hard rule, not a model judgement |
-| 2026-12-10 | The inbound simulator is a preview only; it writes no rows | Keeps Phase 4b additive and safe; Phase 5a adds the persisted message, undo and audit record |
+| 2026-12-10 | The simulator persisted no rows in 4b; since 5a every simulated reply is an `InboundMessage` with an applied-change record | Kept 4b additive; 5a added the persisted message, undo and audit trail |
 | 2026-12-10 | Three-way match compares against **remaining** PO quantity, not the original order | A second partial delivery must not be reported as short against the full order |
 | 2026-12-10 | A dirty match writes exceptions but no stock and no PO status change | FR-39 applies a receipt only after the owner confirms; the match is the gate |
 | 2026-12-10 | Every applied receipt line records a `SupplierDelivery` | FR-39 requires the real lead time and fill rate; this feeds the learned lead time without a separate job |
+| 2026-12-10 | Only an ETA change may auto-apply from an inbound reply; the commercial follow-up still needs approval | FR-35 allows internal undoable updates; an expedite, reroute or reply is outbound |
+| 2026-12-10 | Inbound rows are the source of truth; the simulator writes them, `get_inbox` reads them | Keeps one path for simulator, webhook and future Gmail poller |
 
 ---
 
@@ -148,8 +148,8 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 
 - `get_inbox` and `send_telegram` answer honestly that the integration is not configured; the tool
   names and schemas are final, Phase 5a/6 fills them.
-- Inbound triage is simulated end to end but not persisted: no `InboundMessage` rows, no Gmail
-  poller, no exceptions queue yet (Phase 5a). The classifier and decision table are final.
+- Inbound messages are persisted and actionable; the source is the simulator. A Gmail/webhook
+  poller that feeds `InboundMessage` is still missing (the classifier and decision table are final).
 - `find_transfer_options` reports the single-store demo constraint.
 - Receiving accepts manual lines or a typed invoice; photo/PDF extraction (FR-37) is not wired yet.
 - The autonomy ladder exists in `packages/agent/src/policy.ts`; the console does not yet expose a
@@ -254,10 +254,26 @@ order then leaves the receiving queue. `pnpm db:seed` restores the deterministic
 
 ---
 
+## Inbound facts (Phase 5a)
+
+| Contract | Value |
+| --- | --- |
+| Model | `InboundMessage`: intent, confidence, suspicious, fields/decision JSON, status, source, appliedChange |
+| Statuses | `UNREAD → APPLIED \| QUEUED \| EXCEPTION \| DISMISSED` |
+| Routes | `POST /api/agent/inbox/simulate`, `GET /api/agent/inbox?status=`, `POST /api/agent/inbox/:id/apply`, `POST /api/agent/inbox/:id/dismiss` |
+| Safe apply | `CONFIRMATION`/`DELAY` with a date → update `PurchaseOrder.expectedDelivery`, store before/after, mark `APPLIED`; if the decision proposes an expedite, an approval is also queued |
+| Everything else | approval request of type `SUPPLIER_REPLY`, message `QUEUED`; suspicious or < 0.70 → `EXCEPTION`, no change |
+| Tool | `get_inbox` now reads `UNREAD`/`EXCEPTION` rows (no longer a stub) |
+| UI | `/inbox`: persisted queue, classification/decision detail, Apply/Dismiss, and the before→after date |
+
+Smoke: DELAY applied 2026-12-04 → 2026-12-16 with an approval for the expedite; INJECTION →
+`EXCEPTION`, no change; PARTIAL → `QUEUED` with an approval id.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P5a-inbound.md`. Persist the simulator's output: add `InboundMessage` (+ line
-extraction), a Gmail/webhook poller behind the existing `get_inbox`/`read_message` tools, and an
-exceptions queue UI that shows `suspicious: true` and low-confidence replies with the source text.
-Reuse `classifySupplierReply()` and the decision table unchanged. Gate: `./scripts/verify.sh full` +
-AC-8, AC-10, AC-11.
+Write `docs/phases/P5b-autonomy.md`. Expose the autonomy ladder: a settings control for level 0–3,
+a level-3 run that can send within caps to an allow-listed supplier with the 15-minute hold
+(`PurchaseOrder.policyHoldUntil` already exists) and a cancel path. Then wire Telegram
+(`send_telegram` is still a stub). Gate: `./scripts/verify.sh full` + AC-9, AC-15, AC-19.

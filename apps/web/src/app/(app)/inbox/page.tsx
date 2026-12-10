@@ -13,8 +13,9 @@ export default function InboxPage() {
         </h2>
         <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted">
           A confirmation, a partial shipment, a delay, a price change, an out-of-stock note, a
-          substitute offer, a question — or an injected instruction. Classify it, apply what is safe,
-          and route everything else to a human.
+          substitute offer, a question — or an injected instruction. Each reply is persisted,
+          classified, and then either updated in place (ETA only), queued for approval or left as an
+          exception. The message is never treated as an order.
         </p>
       </div>
       <InboxSimulator />

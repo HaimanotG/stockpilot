@@ -583,13 +583,46 @@ export class AgentToolsService {
       define(
         'get_inbox',
         'R',
-        'Unprocessed supplier messages. Empty until the Gmail inbound integration is configured.',
+        'Unprocessed supplier messages, with the classifier intent and confidence.',
         z.object({ limit: z.number().int().min(1).max(100).optional() }),
-        z.object({ messages: z.array(z.unknown()), note: z.string() }),
-        async () => ({
-          messages: [],
-          note: 'The inbox integration is not configured in this build; no messages were returned.',
+        z.object({
+          messages: z.array(
+            z.object({
+              id: z.string(),
+              poNumber: z.string().nullable(),
+              subject: z.string(),
+              intent: z.string(),
+              confidence: z.number(),
+              suspicious: z.boolean(),
+              status: z.string(),
+              receivedAt: z.string(),
+            }),
+          ),
+          note: z.string(),
         }),
+        async (args) => {
+          const rows = await this.prisma.inboundMessage.findMany({
+            where: { status: { in: ['UNREAD', 'EXCEPTION'] } },
+            orderBy: { receivedAt: 'desc' },
+            take: args.limit ?? 25,
+          });
+          return {
+            messages: rows.map((row) => ({
+              id: row.id,
+              poNumber: row.poNumber,
+              subject: row.subject,
+              intent: row.intent,
+              confidence: row.confidence,
+              suspicious: row.suspicious,
+              status: row.status,
+              receivedAt: row.receivedAt.toISOString().slice(0, 10),
+            })),
+            note:
+              rows.length === 0
+                ? 'The inbox is clear; no unprocessed supplier messages.'
+                : `${rows.length} unprocessed message(s).`,
+          };
+        },
       ),
       define(
         'get_signals',

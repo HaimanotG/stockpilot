@@ -18,6 +18,8 @@ const copilotSchema = z.object({
   text: z.string().min(3).max(500),
 });
 
+const dismissSchema = z.object({ note: z.string().min(3).max(500) });
+
 const simulateSchema = z.object({
   persona: z.enum([
     'CONFIRMATION',
@@ -54,6 +56,22 @@ export class AgentController {
   simulateInbox(@Body() body: unknown) {
     const { persona } = parseOrThrow(simulateSchema, body, 'inbound simulation');
     return this.inbox.simulate(persona);
+  }
+
+  @Get('inbox')
+  inboxList(@Query('status') status?: string) {
+    return this.inbox.list(status);
+  }
+
+  @Post('inbox/:id/apply')
+  inboxApply(@Param('id') id: string) {
+    return this.inbox.apply(id);
+  }
+
+  @Post('inbox/:id/dismiss')
+  inboxDismiss(@Param('id') id: string, @Body() body: unknown) {
+    const { note } = parseOrThrow(dismissSchema, body, 'dismissal');
+    return this.inbox.dismiss(id, note);
   }
 
   @Post('analyze')
