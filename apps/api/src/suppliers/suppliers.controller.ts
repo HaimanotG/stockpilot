@@ -1,5 +1,9 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch } from '@nestjs/common';
+import { z } from 'zod';
+import { parseOrThrow } from '../common/zod';
 import { PrismaService } from '../prisma/prisma.service';
+
+const supplierEmailSchema = z.object({ email: z.string().email() });
 
 @Controller('suppliers')
 export class SuppliersController {
@@ -34,6 +38,25 @@ export class SuppliersController {
       openOrders: supplier.purchaseOrders.length,
       openValue: Math.round(supplier.purchaseOrders.reduce((total, po) => total + po.totalValue, 0)),
     }));
+  }
+
+  /** Testing helper: point every supplier at one inbox in a single call. */
+  @Patch('emails')
+  async setAllEmails(@Body() body: unknown) {
+    const { email } = parseOrThrow(supplierEmailSchema, body, 'supplier email');
+    const result = await this.prisma.supplier.updateMany({ data: { email } });
+    return { updated: result.count, email };
+  }
+
+  @Patch(':id')
+  async updateEmail(@Param('id') id: string, @Body() body: unknown) {
+    const { email } = parseOrThrow(supplierEmailSchema, body, 'supplier email');
+    const supplier = await this.prisma.supplier.update({
+      where: { id },
+      data: { email },
+      select: { id: true, email: true },
+    });
+    return supplier;
   }
 
   @Get(':id')

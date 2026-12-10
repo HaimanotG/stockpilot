@@ -4,6 +4,7 @@ import { money, num } from '@/lib/format';
 import type { SupplierRow } from '@/lib/types';
 import { Card, SectionLabel } from '@/components/ui';
 import { Icon } from '@/components/icons';
+import { BulkSupplierEmails, SupplierEmailEditor } from './supplier-email';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,23 +25,26 @@ export default async function SuppliersPage() {
             Lead times drive every reorder point. Reliability shapes how much safety stock the engine holds.
           </p>
         </div>
-        <div className="flex items-center gap-5 text-right">
-          <div>
-            <div className="label">Suppliers</div>
-            <div className="num mt-1 text-sm text-paper">{suppliers.length}</div>
+        <div className="flex flex-col items-end gap-3">
+          <div className="flex items-center gap-5 text-right">
+            <div>
+              <div className="label">Suppliers</div>
+              <div className="num mt-1 text-sm text-paper">{suppliers.length}</div>
+            </div>
+            <div>
+              <div className="label">Avg lead time</div>
+              <div className="num mt-1 text-sm text-paper">{avgLead.toFixed(1)}d</div>
+            </div>
+            <div>
+              <div className="label">Open value</div>
+              <div className="num mt-1 text-sm text-signal">{money(totalOpen, true)}</div>
+            </div>
+            <div>
+              <div className="label">Reliability</div>
+              <div className="num mt-1 text-sm text-ok">{Math.round(avgReliability * 100)}%</div>
+            </div>
           </div>
-          <div>
-            <div className="label">Avg lead time</div>
-            <div className="num mt-1 text-sm text-paper">{avgLead.toFixed(1)}d</div>
-          </div>
-          <div>
-            <div className="label">Open value</div>
-            <div className="num mt-1 text-sm text-signal">{money(totalOpen, true)}</div>
-          </div>
-          <div>
-            <div className="label">Reliability</div>
-            <div className="num mt-1 text-sm text-ok">{Math.round(avgReliability * 100)}%</div>
-          </div>
+          <BulkSupplierEmails />
         </div>
       </div>
 
@@ -61,7 +65,7 @@ export default async function SuppliersPage() {
                     )}
                   </div>
                   <h3 className="mt-1 truncate text-[15px] font-medium text-paper">{supplier.name}</h3>
-                  <div className="mt-0.5 truncate font-mono text-[10px] text-faint">{supplier.email}</div>
+                  <SupplierEmailEditor supplierId={supplier.id} email={supplier.email} />
                 </div>
                 <Link
                   href={`/purchase-orders?supplierId=${supplier.id}`}
