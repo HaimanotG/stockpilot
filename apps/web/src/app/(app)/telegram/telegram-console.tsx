@@ -1,0 +1,248 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { apiClient, ApiError } from '@/lib/api';
+import { Icon } from '@/components/icons';
+import { cn } from '@/components/ui';
+
+interface ThreadMessage {
+  id: string;
+  direction: 'IN' | 'OUT';
+  chatId: string;
+  text: string;
+  kind: string;
+  createdAt: string;
+}
+
+interface Status {
+  configured: boolean;
+  mode: 'real' | 'demo';
+  chatId: string;
+  pendingApprovals: number;
+  messages: { inbound: number; outbound: number };
+  thread: ThreadMessage[];
+}
+
+interface PendingApproval {
+  id: string;
+  title: string;
+}
+
+export function TelegramConsole({ supplierName }: { supplierName: string }) {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [pending, setPending] = useState<PendingApproval[]>([]);
+  const [text, setText] = useState('/status');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const [next, approvals] = await Promise.all([
+      apiClient.get<Status>('/telegram/status').catch(() => null),
+      apiClient
+        .get<{ items: PendingApproval[] }>('/approvals?status=PENDING')
+        .catch(() => ({ items: [] })),
+    ]);
+    if (next) setStatus(next);
+    setPending(approvals.items.slice(0, 3));
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function call(path: string, body?: unknown) {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.post(path, body);
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The Telegram action failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendCommand(command: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.post('/telegram/inbound', { text: command });
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The command failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const latest = pending[0];
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+      <div className="card flex min-h-[540px] flex-col overflow-hidden">
+        <div className="flex items-center justify-between border-b border-line-soft px-5 py-4">
+          <div>
+            <div className="label">Telegram thread</div>
+            <div className="mt-1 text-sm font-medium text-paper">
+              {status?.configured ? 'Live bot' : 'Demo bot — messages are recorded'}
+            </div>
+          </div>
+          <span
+            className={cn(
+              'rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.08em]',
+              status?.configured
+                ? 'border-ok/20 bg-ok/[0.06] text-ok'
+                : 'border-high/20 bg-high/[0.06] text-high',
+            )}
+          >
+            {status?.mode ?? 'demo'}
+          </span>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.05),transparent_60%)] px-5 py-5">
+          {(status?.thread.length ?? 0) === 0 && (
+            <div className="rounded-xl border border-line-soft bg-white/[0.015] px-4 py-4 text-[11px] text-muted">
+              Send the daily brief or run a command. Every message the bot would send is stored here.
+            </div>
+          )}
+          {status?.thread.map((message) => (
+            <div
+              key={message.id}
+              className={cn('flex', message.direction === 'IN' ? 'justify-end' : 'justify-start')}
+            >
+              <div
+                className={cn(
+                  'max-w-[82%] whitespace-pre-wrap rounded-2xl border px-3.5 py-2.5 text-[11px] leading-relaxed',
+                  message.direction === 'IN'
+                    ? 'rounded-br-sm border-signal/20 bg-signal/[0.07] text-paper'
+                    : 'rounded-bl-sm border-line-soft bg-panel text-muted',
+                )}
+              >
+                <div className="mb-1 font-mono text-[8px] uppercase tracking-[0.1em] text-faint">
+                  {message.direction === 'IN' ? 'owner' : 'bot'} · {message.kind.toLowerCase().replace('_', ' ')}
+                </div>
+                {message.text}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="border-t border-line-soft px-4 py-3">
+          <div className="flex items-center gap-2">
+            <input
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void sendCommand(text);
+                }
+              }}
+              placeholder="/status, /approvals, /approve <id>, /reject <id>"
+              className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-paper outline-none placeholder:text-faint"
+            />
+            <button
+              onClick={() => void sendCommand(text)}
+              disabled={busy || text.trim().length === 0}
+              className="btn btn-primary h-8 text-[11px]"
+            >
+              Send <Icon name="send" className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-4">
+        {error && (
+          <div className="rounded-lg border border-critical/20 bg-critical/[0.05] px-4 py-2.5 text-[11px] text-critical">
+            {error}
+          </div>
+        )}
+
+        <div className="card p-4">
+          <div className="label">Send</div>
+          <div className="mt-3 space-y-2">
+            <button onClick={() => void call('/telegram/brief')} disabled={busy} className="btn w-full justify-start text-[11px]">
+              <Icon name="sparkle" className="h-3 w-3 text-signal" /> Daily brief
+            </button>
+            <button
+              onClick={() =>
+                void call('/telegram/alert', { supplierName, days: 7 })
+              }
+              disabled={busy}
+              className="btn w-full justify-start text-[11px]"
+            >
+              <Icon name="alert" className="h-3 w-3 text-high" /> Delay alert · {supplierName}
+            </button>
+            <button onClick={() => void call('/telegram/photo')} disabled={busy} className="btn w-full justify-start text-[11px]">
+              <Icon name="receipt" className="h-3 w-3 text-signal" /> Photograph a delivery note
+            </button>
+          </div>
+        </div>
+
+        <div className="card p-4">
+          <div className="flex items-center justify-between">
+            <div className="label">Pending approval</div>
+            <span className="num text-[11px] text-paper">{status?.pendingApprovals ?? 0}</span>
+          </div>
+          {latest ? (
+            <div className="mt-3 space-y-2">
+              <div className="rounded-lg border border-line-soft bg-white/[0.015] px-3 py-2">
+                <div className="text-[11px] text-paper">{latest.title}</div>
+                <div className="mt-0.5 font-mono text-[9px] text-faint">{latest.id}</div>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => void sendCommand(`/approve ${latest.id}`)}
+                  disabled={busy}
+                  className="btn btn-primary h-7 flex-1 text-[10px]"
+                >
+                  Approve
+                </button>
+                <button
+                  onClick={() => void sendCommand(`/reject ${latest.id} not now`)}
+                  disabled={busy}
+                  className="btn h-7 flex-1 text-[10px]"
+                >
+                  Reject
+                </button>
+              </div>
+              <p className="text-[10px] leading-relaxed text-faint">
+                The approval is claimed atomically, so a tap here and a click in the console cannot
+                both send.
+              </p>
+            </div>
+          ) : (
+            <p className="mt-2 text-[10px] leading-relaxed text-muted">
+              No approval is pending. Run an analysis, then approve it here.
+            </p>
+          )}
+        </div>
+
+        <div className="card p-4">
+          <div className="label">Config</div>
+          <div className="mt-2 space-y-1.5 text-[10px]">
+            <Row label="Bot token" value={status?.configured ? 'set' : 'not set'} />
+            <Row label="Chat" value={status?.chatId ?? 'demo-owner'} />
+            <Row label="Inbound" value={String(status?.messages.inbound ?? 0)} />
+            <Row label="Outbound" value={String(status?.messages.outbound ?? 0)} />
+          </div>
+          <p className="mt-3 text-[10px] leading-relaxed text-faint">
+            Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for live delivery, then point the bot
+            webhook at `/api/telegram/webhook`. Without a token the same handlers run in demo mode.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-faint">{label}</span>
+      <span className="font-mono text-paper">{value}</span>
+    </div>
+  );
+}

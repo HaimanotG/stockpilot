@@ -28,6 +28,7 @@ import { IntegrationsService } from '../integrations/integrations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { PurchaseOrdersService } from '../purchase-orders/purchase-orders.service';
 import { SettingsService } from '../settings/settings.service';
+import { TelegramService } from '../telegram/telegram.service';
 import { ToolRegistry, type ToolClass, type ToolContext, type ToolDefinition } from '@stockpilot/agent';
 
 /**
@@ -138,6 +139,7 @@ export class AgentToolsService {
     private readonly integrations: IntegrationsService,
     private readonly purchaseOrders: PurchaseOrdersService,
     private readonly settings: SettingsService,
+    private readonly telegram: TelegramService,
   ) {}
 
   /** Built lazily so Nest can construct the service without a DB round-trip. */
@@ -1072,11 +1074,17 @@ export class AgentToolsService {
         'X',
         'Notify the owner or request an approval on Telegram.',
         z.object({ text: z.string() }),
-        z.object({ delivered: z.boolean(), reason: z.string() }),
-        async () => ({
-          delivered: false,
-          reason: 'Telegram is not configured in this build; the message was not sent.',
-        }),
+        z.object({ delivered: z.boolean(), mode: z.string(), reason: z.string() }),
+        async (args) => {
+          const result = await this.telegram.sendMessage(args.text, 'TOOL');
+          return {
+            delivered: result.delivered,
+            mode: result.mode,
+            reason:
+              result.reason ??
+              (result.delivered ? 'Delivered to the owner on Telegram.' : 'Recorded in demo mode.'),
+          };
+        },
       ),
       define(
         'confirm_receipt',

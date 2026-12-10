@@ -427,3 +427,18 @@ model InboundMessage {
   @@index([status])
   @@index([receivedAt])
 }
+
+/// One Telegram message in either direction. The simulator, the webhook and the
+/// outbound brief all write here so the console can show the same thread a real
+/// bot would see (SRS §6.F, AC-9, AC-19).
+model TelegramMessage {
+  id        String   @id @default(cuid())
+  direction String
+  chatId    String
+  text      String
+  kind      String   @default("TEXT")
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

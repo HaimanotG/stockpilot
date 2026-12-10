@@ -16,6 +16,7 @@ import { ReceivingModule } from './receiving/receiving.module';
 import { ReportsModule } from './reports/reports.module';
 import { SchedulerModule } from './scheduler/scheduler.module';
 import { SettingsModule } from './settings/settings.module';
+import { TelegramModule } from './telegram/telegram.module';
 import { SuppliersModule } from './suppliers/suppliers.module';
 
 @Module({
@@ -31,6 +32,7 @@ import { SuppliersModule } from './suppliers/suppliers.module';
     PurchaseOrdersModule,
     ReceivingModule,
     PolicyModule,
+    TelegramModule,
     IntegrationsModule,
     AiModule,
     AgentModule,

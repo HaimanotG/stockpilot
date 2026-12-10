@@ -5,9 +5,10 @@ Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
 **Git:** baseline `cdda102`, P0 `d7417bf`, P1 `3c83007`, P2 `f69cfc3`, P3 `0aa2173`, P4 `2ea8efa`,
-P4b `e0c0460`, P4c `61b8ad9`; Phase 5a ships with this file (latest commit in `git log`).
-**Current phase:** Phase 5a complete (persisted inbound triage with apply/undo). Next: Phase 5b —
-autonomy ladder, level-3 hold, Telegram. Brief at `docs/phases/P5b-autonomy.md`.
+P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`; Phase 6 ships with this file (latest commit
+in `git log`).
+**Current phase:** Phase 6 complete (Telegram channel). Next: Phase 7 — close the ingest and document
+  gaps and capture the demo script. Brief at `docs/phases/P7-polish.md`.
 
 ---
 
@@ -25,7 +26,7 @@ autonomy ladder, level-3 hold, Telegram. Brief at `docs/phases/P5b-autonomy.md`.
 | 5a | Persisted inbound triage + apply/undo | 🟢 green (simulator source); Gmail/webhook next | AC-8, AC-10, AC-11 |
 | 5b | Persisted receiving documents + partial receipts | 🟡 manual receipt + match green; document upload next | AC-12 |
 | 5c | Autonomy ladder + policy center + 15-min hold | 🟢 green | AC-15, AC-19 |
-| 6 | Telegram channel | ⬜ not started | AC-9 |
+| 6 | Telegram channel (brief, alerts, approvals, photo) | 🟢 green (demo mode); live bot needs a token | AC-9, AC-19 |
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
 
 Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green but stubbed behind a fake · ⚪ cut
@@ -128,6 +129,8 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | Level 3 is enforced by `assessPolicy`, not by the UI; the page only mirrors its result | The model and the click path must not be able to widen their own authority |
 | 2026-12-10 | A passing level-3 send is held, not sent; `SCHEDULED` emails are released by cron or the owner | FR-42's cancellable window is real, and the demo can show both cancel and release |
 | 2026-12-10 | Policy uses the supplier's contracted reliability, not the raw last-10 on-time rate | The seeded delivery history is deliberately harsh; the contract score is the commercial fact the owner set |
+| 2026-12-10 | Telegram shares one handler between the webhook and the console simulator | AC-9/AC-19 can be demonstrated offline, and a real token changes delivery only, not behaviour |
+| 2026-12-10 | Telegram approval calls the same atomic `approve` as the console | A tap on both channels cannot send twice (AC-6) |
 
 ---
 
@@ -150,14 +153,12 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 
 ## Known gaps / stubs
 
-- `send_telegram` still answers honestly that Telegram is not configured; the tool name and schema
-  are final, Phase 6 fills it.
+- Telegram is fully wired in demo mode; live delivery needs `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`.
 - Inbound messages are persisted and actionable; the source is the simulator. A Gmail/webhook
   poller that feeds `InboundMessage` is still missing (the classifier and decision table are final).
 - `find_transfer_options` reports the single-store demo constraint.
 - Receiving accepts manual lines or a typed invoice; photo/PDF extraction (FR-37) is not wired yet.
-- The autonomy ladder is exposed at `/policy` with a level-3 send and a cancellable hold. Telegram
-  is the remaining channel (Phase 6).
+- The autonomy ladder is exposed at `/policy` with a level-3 send and a cancellable hold.
 - The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
   the same grounding/verifier path.
 - `GET /api/dashboard` replays 90 days × ~500 SKUs on the request that builds the portfolio; it is
@@ -292,8 +293,28 @@ to `APPROVED`; send + release → email `SENT` with a provider id, PO `SENT`, ho
 
 ---
 
+## Telegram facts (Phase 6)
+
+| Contract | Value |
+| --- | --- |
+| Mode | `real` with `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`; otherwise `demo` records every message |
+| Routes | `GET /api/telegram/status`, `POST /api/telegram/{brief,alert,inbound,photo}`, public `POST /api/telegram/webhook` (optional secret header) |
+| Commands | `/start` `/help` `/status` `/approvals` `/approve <id>` `/reject <id> [reason]` |
+| Approve | calls `ApprovalsService.approve`; the atomic claim makes a second tap return "already decided" |
+| Alert | `POST /alert { supplierName, days }` → affected/critical counts from `riskOf` |
+| Photo | records an IN `PHOTO` row and points to `/receiving` |
+| Storage | `TelegramMessage` (`IN`/`OUT`, kind, payload) drives the console thread |
+| Tool | `send_telegram` now calls the channel (X class, policy-gated) |
+
+Smoke: brief and alert composed from engine numbers; `/approvals` listed the batch id; `/approve`
+processed 7 lines; a second approve was refused; a photo was filed; thread shows 5 inbound / 7
+outbound.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P6-telegram.md`. Wire `send_telegram` to a bot: long-poll in dev and a webhook
-route in prod, with the approval link deep-linked into `/approvals/:id` and a graceful fallback when
-no token is set. Gate: `./scripts/verify.sh full` + AC-9.
+Write `docs/phases/P7-polish.md`. Close the remaining gaps: Gmail/webhook poller feeding
+`InboundMessage`, photo/PDF extraction in front of the receiving payload, and a copilot eval case per
+new surface. Then run the full demo script end to end and capture the numbers for the README. Gate:
+`./scripts/verify.sh full` + `pnpm build`.
