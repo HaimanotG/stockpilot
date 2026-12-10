@@ -91,7 +91,7 @@ export class InboxSimulatorService {
     });
 
     const classification = classifySupplierReply(message);
-    const decision = await this.decide(persona, classification, {
+    const decision = await this.decide(classification, {
       poNumber,
       supplierName,
       supplierEmail,
@@ -139,23 +139,102 @@ export class InboxSimulatorService {
       orderBy: { receivedAt: 'desc' },
       take: 100,
     });
-    return rows.map((row) => ({
-      id: row.id,
-      poNumber: row.poNumber,
-      fromEmail: row.fromEmail,
-      subject: row.subject,
-      body: row.body,
-      intent: row.intent,
-      confidence: row.confidence,
-      suspicious: row.suspicious,
-      status: row.status,
-      source: row.source,
-      receivedAt: row.receivedAt,
-      processedAt: row.processedAt,
-      fields: row.fields,
-      decision: row.decision,
-      appliedChange: row.appliedChange,
-    }));
+    return rows.map((row) => this.serializeInbound(row));
+  }
+
+  /**
+   * Gmail-shaped ingest (SRS FR-29–FR-32, AC-8/10/11).
+   *
+   * A real Gmail push (or a curl) posts the message fields here. The row is
+   * deduplicated by provider id, the supplier is matched by address or name, the
+   * PO by reference, and the unchanged classifier + decision table produce the
+   * same outcome as the simulator. Nothing is applied: `apply` still owns that.
+   */
+  async ingest(input: {
+    fromEmail: string;
+    subject: string;
+    body: string;
+    externalId?: string;
+    receivedAt?: string;
+  }) {
+    if (input.externalId) {
+      const existing = await this.prisma.inboundMessage.findFirst({
+        where: { externalId: input.externalId, source: 'gmail' },
+      });
+      if (existing) {
+        return { ...this.serializeInbound(existing), duplicate: true };
+      }
+    }
+
+    const supplier = await this.findSupplier(input);
+    const explicitPo = await this.findReferencedPo(`${input.subject}\n${input.body}`);
+    const po =
+      explicitPo ??
+      (supplier
+        ? await this.prisma.purchaseOrder.findFirst({
+            where: {
+              supplierId: supplier.id,
+              status: { in: ['SENT', 'CONFIRMED', 'PARTIALLY_RECEIVED'] },
+            },
+            include: {
+              supplier: true,
+              lines: { include: { product: { include: { supplierProducts: true } } } },
+            },
+            orderBy: { expectedDelivery: 'asc' },
+          })
+        : null);
+
+    const line = po?.lines[0];
+    const message = { from: input.fromEmail, subject: input.subject, body: input.body };
+    const classification = classifySupplierReply(message);
+    const decision = await this.decide(classification, {
+      poNumber: po?.poNumber ?? explicitPo?.poNumber ?? 'no PO matched',
+      supplierName: supplier?.name ?? po?.supplier.name ?? input.fromEmail,
+      supplierEmail: input.fromEmail,
+      sku: line?.sku ?? 'unknown',
+      unit: line?.product.unit ?? 'units',
+      quantity: line?.quantity ?? 0,
+      unitCost: line?.unitCost ?? 0,
+      productId: line?.productId ?? null,
+      candidateLinks: line?.product.supplierProducts ?? [],
+    });
+
+    const status =
+      classification.suspicious || classification.confidence < 0.7
+        ? 'EXCEPTION'
+        : po
+          ? 'UNREAD'
+          : 'EXCEPTION';
+
+    const inbound = await this.prisma.inboundMessage.create({
+      data: {
+        supplierId: supplier?.id ?? po?.supplierId ?? null,
+        purchaseOrderId: po?.id ?? null,
+        poNumber: po?.poNumber ?? explicitPo?.poNumber ?? null,
+        fromEmail: input.fromEmail,
+        subject: input.subject,
+        body: input.body,
+        intent: classification.intent,
+        confidence: classification.confidence,
+        suspicious: classification.suspicious,
+        fields: classification.fields as object,
+        decision: (po
+          ? decision
+          : {
+              ...decision,
+              kind: 'EXCEPTION',
+              summary: 'No open purchase order matches this message, so it becomes an exception.',
+              requiresApproval: false,
+              autoApplies: false,
+            }) as object,
+        status,
+        source: 'gmail',
+        externalId: input.externalId ?? null,
+        receivedAt: input.receivedAt ? new Date(input.receivedAt) : new Date(),
+      },
+    });
+
+    return { ...this.serializeInbound(inbound), duplicate: false };
   }
 
   /**
@@ -265,8 +344,70 @@ export class InboxSimulatorService {
     });
   }
 
+  private serializeInbound(row: {
+    id: string;
+    poNumber: string | null;
+    fromEmail: string;
+    subject: string;
+    body: string;
+    intent: string;
+    confidence: number;
+    suspicious: boolean;
+    status: string;
+    source: string;
+    externalId: string | null;
+    receivedAt: Date;
+    processedAt: Date | null;
+    fields: unknown;
+    decision: unknown;
+    appliedChange: unknown;
+  }) {
+    return {
+      id: row.id,
+      poNumber: row.poNumber,
+      fromEmail: row.fromEmail,
+      subject: row.subject,
+      body: row.body,
+      intent: row.intent,
+      confidence: row.confidence,
+      suspicious: row.suspicious,
+      status: row.status,
+      source: row.source,
+      externalId: row.externalId,
+      receivedAt: row.receivedAt,
+      processedAt: row.processedAt,
+      fields: row.fields,
+      decision: row.decision,
+      appliedChange: row.appliedChange,
+    };
+  }
+
+  private async findSupplier(input: { fromEmail: string; subject: string; body: string }) {
+    const byEmail = await this.prisma.supplier.findFirst({
+      where: { email: { equals: input.fromEmail.trim(), mode: 'insensitive' } },
+    });
+    if (byEmail) return byEmail;
+
+    const haystack = `${input.subject}\n${input.body}`.toUpperCase();
+    const suppliers = await this.prisma.supplier.findMany({ select: { id: true, name: true } });
+    const named = suppliers.find((supplier) => haystack.includes(supplier.name.toUpperCase()));
+    if (!named) return null;
+    return this.prisma.supplier.findUnique({ where: { id: named.id } });
+  }
+
+  private async findReferencedPo(text: string) {
+    const match = text.match(/\bPO-\d{8}-\d{3}\b/i);
+    if (!match) return null;
+    return this.prisma.purchaseOrder.findUnique({
+      where: { poNumber: match[0].toUpperCase() },
+      include: {
+        supplier: true,
+        lines: { include: { product: { include: { supplierProducts: true } } } },
+      },
+    });
+  }
+
   private async decide(
-    persona: SimulatedPersona,
     classification: ReplyClassification,
     context: {
       poNumber: string;

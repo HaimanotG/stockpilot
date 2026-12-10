@@ -61,6 +61,8 @@ export function InboxSimulator() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [email, setEmail] = useState({ from: '', subject: '', body: '' });
+  const [ingesting, setIngesting] = useState(false);
 
   const refresh = useCallback(async () => {
     const rows = await apiClient.get<MessageRow[]>('/agent/inbox?status=ALL').catch(() => []);
@@ -84,6 +86,44 @@ export function InboxSimulator() {
       setError(caught instanceof ApiError ? caught.message : 'The simulator could not generate a reply.');
     } finally {
       setPending(false);
+    }
+  }
+
+  function loadSample() {
+    const poNumber = messages.find((message) => message.poNumber)?.poNumber ?? 'PO-20261126-001';
+    setEmail({
+      from: 'orders@supplier.example',
+      subject: `Re: ${poNumber}`,
+      body: `Hello, thank you for the order. Unfortunately the shipment is delayed and the new delivery date is 2026-12-20. Apologies for the inconvenience.`,
+    });
+  }
+
+  async function ingestEmail() {
+    if (email.from.trim().length < 3 || email.subject.trim().length === 0 || email.body.trim().length === 0) {
+      setError('From, subject and body are required.');
+      return;
+    }
+    setIngesting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const row = await apiClient.post<MessageRow & { duplicate: boolean }>('/agent/inbox/ingest', {
+        from: email.from,
+        subject: email.subject,
+        body: email.body,
+        messageId: `demo-${Date.now()}`,
+      });
+      setNotice(
+        row.duplicate
+          ? 'This provider message was already ingested.'
+          : `Ingested and classified as ${row.intent} (${(row.confidence * 100).toFixed(0)}%).`,
+      );
+      setSelected(row.id);
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The email could not be ingested.');
+    } finally {
+      setIngesting(false);
     }
   }
 
@@ -148,6 +188,52 @@ export function InboxSimulator() {
               </span>
             </button>
           ))}
+        </div>
+      </div>
+
+      <div className="card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="label">Or ingest a real email</div>
+            <p className="mt-1 text-[11px] text-muted">
+              This is the payload a Gmail push posts to{' '}
+              <span className="font-mono text-paper">/api/agent/inbox/ingest</span>. It runs the same
+              classifier and stores the message; nothing is applied.
+            </p>
+          </div>
+          <button onClick={loadSample} className="btn h-7 text-[10px]">
+            Load a sample
+          </button>
+        </div>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <input
+            value={email.from}
+            onChange={(event) => setEmail((current) => ({ ...current, from: event.target.value }))}
+            placeholder="from · orders@supplier.example"
+            className="rounded-lg border border-line-soft bg-white/[0.02] px-2.5 py-1.5 font-mono text-[11px] text-paper outline-none focus:border-signal/40"
+          />
+          <input
+            value={email.subject}
+            onChange={(event) => setEmail((current) => ({ ...current, subject: event.target.value }))}
+            placeholder="subject · Re: PO-…"
+            className="rounded-lg border border-line-soft bg-white/[0.02] px-2.5 py-1.5 font-mono text-[11px] text-paper outline-none focus:border-signal/40"
+          />
+        </div>
+        <textarea
+          value={email.body}
+          onChange={(event) => setEmail((current) => ({ ...current, body: event.target.value }))}
+          placeholder="Paste the supplier's reply body…"
+          rows={3}
+          className="mt-2 w-full resize-y rounded-lg border border-line-soft bg-white/[0.02] px-2.5 py-1.5 text-[11px] leading-relaxed text-paper outline-none focus:border-signal/40"
+        />
+        <div className="mt-2 flex justify-end">
+          <button
+            onClick={() => void ingestEmail()}
+            disabled={ingesting}
+            className="btn btn-primary h-7 text-[10px]"
+          >
+            {ingesting ? 'Ingesting…' : 'Ingest email'}
+          </button>
         </div>
       </div>
 

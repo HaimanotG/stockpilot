@@ -5,10 +5,10 @@ Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
 **Git:** baseline `cdda102`, P0 `d7417bf`, P1 `3c83007`, P2 `f69cfc3`, P3 `0aa2173`, P4 `2ea8efa`,
-P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`, P6 `c730e9d`; Phase 7a ships with this
-file (latest commit in `git log`).
-**Current phase:** Phase 7a complete (delivery-note extraction). Next: Phase 7b — Gmail/webhook
-ingest and the recorded demo script. Brief at `docs/phases/P7b-demo.md`.
+P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`, P6 `c730e9d`, P7a `b416c78`; Phase 7b
+ships with this file (latest commit in `git log`).
+**Current phase:** Phase 7b complete (Gmail-shaped ingest, demo guide, README). Next: Phase 8 —
+final audit: fresh `setup`, full demo script, submission notes. Brief at `docs/phases/P8-audit.md`.
 
 ---
 
@@ -28,6 +28,8 @@ ingest and the recorded demo script. Brief at `docs/phases/P7b-demo.md`.
 | 5c | Autonomy ladder + policy center + 15-min hold | 🟢 green | AC-15, AC-19 |
 | 6 | Telegram channel (brief, alerts, approvals, photo) | 🟢 green (demo mode); live bot needs a token | AC-9, AC-19 |
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
+| 7a | Delivery-note extraction (template + optional vision) | 🟢 green | FR-37 |
+| 7b | Gmail-shaped inbound webhook + demo guide | 🟢 green | FR-29–FR-32 |
 
 Status values: ⬜ not started · 🟡 in progress · 🟢 green · 🔵 green but stubbed behind a fake · ⚪ cut
 
@@ -134,6 +136,8 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | Extraction produces candidates only; the three-way match and `apply` are unchanged | FR-37 is an input path, not a second way to move stock |
 | 2026-12-10 | The template document is composed from the PO, never invented | A demo price or quantity must trace to a real order line |
 | 2026-12-10 | An unresolved SKU blocks apply until the owner maps it | FR-37 requires owner confirmation; guessing a SKU is a stock error |
+| 2026-12-10 | Inbound ingest and the simulator share one classifier and one apply path | A webhook must not be a second, weaker way into the agent |
+| 2026-12-10 | `messageId` is the dedupe key; a replay returns the stored row | Gmail retries; double-ingesting a delay could move a date twice |
 
 ---
 
@@ -157,8 +161,8 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 ## Known gaps / stubs
 
 - Telegram is fully wired in demo mode; live delivery needs `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`.
-- Inbound messages are persisted and actionable; the source is the simulator. A Gmail/webhook
-  poller that feeds `InboundMessage` is still missing (the classifier and decision table are final).
+- The inbound webhook accepts Gmail-shaped payloads and deduplicates by `messageId`; a scheduled
+  Gmail mailbox poller is not wired, so the demo uses the webhook and the simulator.
 - `find_transfer_options` reports the single-store demo constraint.
 - Extraction is live for the template path; Gemini vision needs `GEMINI_API_KEY` and a base64 image.
   Partial receipts still go through supplier comms rather than a short receipt, by design.
@@ -334,9 +338,27 @@ invoice raised `DUPLICATE_INVOICE`.
 
 ---
 
+## Inbound ingest facts (Phase 7b)
+
+| Contract | Value |
+| --- | --- |
+| Route | `POST /api/agent/inbox/ingest` — public; requires `x-inbound-secret` only when `INBOUND_WEBHOOK_SECRET` is set |
+| Payload | `{ from, subject, body, messageId?, receivedAt? }` — the fields a Gmail push (or curl) provides |
+| Dedupe | `InboundMessage.externalId` + `source = gmail`; a repeat returns the stored row with `duplicate: true` |
+| Match | supplier by email, then by name in the text; PO by `PO-YYYYMMDD-NNN`, else the supplier's oldest open PO |
+| Outcome | suspicious or < 0.70 → `EXCEPTION`; no PO → `EXCEPTION`; otherwise `UNREAD` and the normal apply path |
+| UI | `/inbox` email form with **Load a sample** and **Ingest email** |
+| Docs | `docs/DEMO.md` is the twelve-minute v1.2 walkthrough; README lists every new route |
+
+Smoke: a delay email against `PO-20261126-001` classified DELAY at 0.92, applied
+2026-12-04 → 2026-12-20 and queued an expedite approval; the same `messageId` returned
+`duplicate: true`; an injection became `EXCEPTION`; an unknown sender with no PO became `EXCEPTION`.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P7b-demo.md`. Add a Gmail-shaped webhook that inserts `InboundMessage` rows (the
-classifier and apply path stay unchanged), then run the full demo script end to end — analysis,
-approval, inbound delay, document receive, policy hold, Telegram — and capture the numbers for the
-README. Gate: `./scripts/verify.sh full` + `pnpm build`.
+Write `docs/phases/P8-audit.md`. From a clean clone run `pnpm setup`, `pnpm build` and
+`./scripts/verify.sh full`; walk `docs/DEMO.md` end to end and fix any broken step; check every README
+number against `/api/dashboard`; then write the submission summary (what is real, what is simulated,
+what is next). Gate: `./scripts/verify.sh full` + `pnpm build` on the clean setup.

@@ -447,6 +447,8 @@ model InboundMessage {
   appliedChange   Json?
   status          String    @default("UNREAD")
   source          String    @default("simulator")
+  /// Provider message id (Gmail `messageId`) for idempotent webhook delivery.
+  externalId      String?
   receivedAt      DateTime  @default(now())
   processedAt     DateTime?
 
@@ -455,6 +457,7 @@ model InboundMessage {
 
   @@index([status])
   @@index([receivedAt])
+  @@index([externalId])
 }
 
 /// One Telegram message in either direction. The simulator, the webhook and the

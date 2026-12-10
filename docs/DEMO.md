@@ -1,7 +1,9 @@
-# StockPilot — Demo Guide
+# StockPilot — Demo Guide (v1.2)
 
-A five-minute walkthrough that shows the full loop: observe → analyse → draft →
-approve → execute → report, plus the proactive schedule.
+A twelve-minute walkthrough of the whole product: observe → analyse → draft → approve →
+execute → receive → report, then the inbound, document, autonomy and Telegram surfaces.
+
+Every number on screen is produced by `packages/core` or `apps/api`; the model never computes one.
 
 ---
 
@@ -17,167 +19,139 @@ pnpm dev
 - API: http://localhost:4000/api/health
 - Login: `owner@northwindmart.com` / `demo1234`
 
-If the API is already running, check health:
+`/api/health` should show `"database":"up"`. `"ai":"template"` and `"google":"auto"` are fine —
+the demo runs with or without external credentials.
+
+---
+
+## 1. The situation (≈45s) — `/dashboard`
+
+- **Critical / high / medium counts**: SKUs whose days of cover is at or below supplier lead time.
+- **Capital required**: the engine's cost to restore cover.
+- **Demand trend**, **category mix** and the **critical queue**.
+- The **ROI headline**: fill rate and stockout-days under the engine versus the baseline policy.
+
+One line: *“Every figure is deterministic arithmetic, and the backtest that produced the ROI card
+replays the last 90 days day by day.”*
+
+---
+
+## 2. One SKU, one formula (≈45s) — `/inventory` → a critical SKU
+
+- Forecast vs the 7/14/28-day averages, with censored demand corrected for stockout days.
+- **Learned lead time** from the supplier's delivery history, not just the contract value.
+- **Reorder point** and **target stock**, with the exact inputs listed beside them.
+- The rule-generated reasons, and **Reorder**.
+
+---
+
+## 3. Run the agent (≈60s) — `/agent`
+
+Click **Run analysis** (or type *“Run today's analysis”*). Open the run.
+
+- The trace shows each tool call, its class (R / X), duration and the fingerprint of its result.
+- The run ends **WAITING_APPROVAL** with one PO per qualifying supplier, a drafted email per PO and a
+  briefing. No class X tool ran.
+- Point at the **budget** control: set it below capital required and re-run. Total order cost stays
+  inside the budget and every unfunded critical SKU is flagged with its cheapest option.
+
+One line: *“The agent is autonomous up to the point where money leaves the building.”*
+
+---
+
+## 4. Review and approve (≈75s) — `/approvals`
+
+Open the batch.
+
+- Supplier-grouped POs, line by line, the drafted email, and the approve/reject controls.
+- **Approve**: each PO goes DRAFT → APPROVED → SENT, the email is sent (real Gmail or the demo
+  outbox), on-order increases, and a delivery follow-up is booked.
+- Try to approve again: **400**, atomic claim, no double send.
+
+Optional: the same batch can be approved from `/telegram`; a tap on both channels still sends once.
+
+---
+
+## 5. Receiving from a document (≈90s) — `/receiving`
+
+Pick an open order. In **Delivery document**:
+
+1. Choose **Clean document** → **Extract document**. Show the document number, date, total and the
+   per-field confidence (98%).
+2. **Apply document** → the three-way match runs, stock and on-order move, the PO becomes `RECEIVED`,
+   and a `SupplierDelivery` observation is recorded for the learned lead time.
+3. On another order choose **Price variance** → extract → apply. The match refuses, `PRICE_VARIANCE`
+   appears in the exceptions queue with expected vs actual and a proposed action, and no stock moves.
+4. Choose **Unknown SKU**. The line is extracted at 40% confidence and apply is blocked until you map
+   it to a real SKU (FR-37). The mapper is right there.
+5. Resolve an exception with a note to close it.
+
+One line: *“The document is an input, not a second way to move stock — the same matcher decides.”*
+
+---
+
+## 6. Inbound supplier triage (≈90s) — `/inbox`
+
+Simulate a **Delay** and a **Partial**. Each row is persisted with its intent, confidence and a
+decision.
+
+- **Delay** → **Apply**: the expected date moves (before → after is shown) and, if the slip makes the
+  line critical, an expedite approval is also queued.
+- **Partial** → **Queue**: a `SUPPLIER_REPLY` approval, never an order.
+- **Injection** → `EXCEPTION`: the message body is preserved, no instruction is followed.
+- Use **Load a sample** and **Ingest email** to show the Gmail-shaped webhook
+  (`POST /api/agent/inbox/ingest`). Send it twice with the same `messageId` and the second call is
+  deduplicated.
+
+---
+
+## 7. The autonomy ladder (≈75s) — `/policy`
+
+- The four levels, the six limits and the hard blocks (payments, new suppliers, terms, deletes).
+- Set **level 3**, then **Send in policy** on an allow-listed order inside the caps.
+- The order is `SENT` with a **15-minute hold**, the email is `SCHEDULED`, and a `POLICY` run records
+  exactly which limits passed.
+- **Cancel hold** → back to `APPROVED`, emails cancelled. Send again, then **Release now** → the mail
+  provider sends and the hold clears. The one-minute cron releases an expired hold on its own.
+- A 5,000+ order or a non-allow-listed supplier is blocked with the reason.
+
+---
+
+## 8. Telegram (≈60s) — `/telegram`
+
+- **Daily brief**: risk counts, capital required and the pending approval, all from the live engine.
+- **Delay alert**: affected and critical counts for a supplier slip.
+- `/approvals`, `/approve <id>`, `/reject <id>` — the approval path is the console's atomic claim.
+- **Photograph a delivery note** files it and points at `/receiving`.
+
+Without `TELEGRAM_BOT_TOKEN` every message is recorded and shown in the thread; with a token the same
+handlers deliver live.
+
+---
+
+## 9. Evidence it works (≈45s) — terminal
 
 ```bash
-curl -s http://localhost:4000/api/health | jq
+./scripts/verify.sh full   # core + agent + eval + schema drift
+pnpm eval                  # the 59-case copilot/classifier suite
 ```
 
-You want `"database":"up"`. `"ai":"template"` and `"google":"auto"` are fine — the
-demo is designed to run with or without external credentials.
-
----
-
-## 1. The situation (≈45s)
-
-Open **/dashboard**.
-
-Point out:
-
-- **Critical / high / medium counts** — SKUs whose days of cover is shorter than the
-  supplier lead time (or close to it).
-- **Capital required** — what it costs to restore cover, computed by the engine.
-- **Demand trend** and **category mix** — the catalogue shape.
-- **Critical queue** — the SKUs that will run dry before a new order can land.
-- **Recent activity** — the agent's last actions.
-
-One line: *“Everything on this screen is deterministic arithmetic. The model hasn't
-computed a single number.”*
-
----
-
-## 2. One SKU in detail (≈45s)
-
-Open **/inventory**, then a critical SKU.
-
-Show:
-
-- The forecast line vs. the 7/14/28-day averages.
-- **Stock position** = on hand + on order.
-- **Days of cover** vs. **lead time** — why it is critical.
-- **Reorder point** and **target stock** with the exact formula.
-- The rule-generated **reasons** list.
-- The **Reorder** button (creates a draft / jumps to the action).
-
----
-
-## 3. Run the agent (≈60s)
-
-Go to **/agent**.
-
-Option A — click **Run analysis**.
-Option B — type a command, e.g. *“Run today's analysis”*.
-
-Watch the run appear. Open it.
-
-Show the **execution trace**: Ingest → Analyse → Recommend → Draft → Reason →
-Approval → Report, each with a sequence number, phase and outcome. Open the
-generated **briefing** on the right. Note the run is **WAITING_APPROVAL** — nothing
-has been sent.
-
-One line: *“The agent is autonomous up to the point where money leaves the
-building.”*
-
----
-
-## 4. Review and approve (≈75s)
-
-Go to **/approvals**, open the pending batch.
-
-Show:
-
-- The supplier-grouped purchase orders, line by line, with quantities and totals.
-- The drafted **supplier email** for a PO.
-- The **approve** and **reject** controls.
-- The “what happens on approve” list.
-
-Click **Approve**.
-
-Then show the receipts:
-
-- Each PO moved **DRAFT → APPROVED → SENT**.
-- Email **sent** (real Gmail or demo outbox).
-- **On-order** increased so the same units are not re-ordered.
-- A **delivery follow-up** booked for expected + 1 day.
-- The run is now **COMPLETED**.
-
-Optional: open the same approval and try to approve again — the API returns **400**
-(atomic claim, no double send).
-
----
-
-## 5. Supplier follow-ups (≈45s)
-
-Back on **/agent**, click **Chase late suppliers** (or run *“Chase the late
-suppliers”*).
-
-The run finds the two seeded late POs, drafts chase emails with the days-late, and
-again pauses for approval. Approve it to see:
-
-- Chase emails sent.
-- A second follow-up scheduled 48 hours out.
-
----
-
-## 6. Reports and settings (≈45s)
-
-Open **/reports** — the archive, with today's briefing rendered from engine metrics.
-Select yesterday's report to compare.
-
-Open **/settings**:
-
-- **Integrations** — Sheets, Gmail, Calendar, Gemini, each with real/demo status and a
-  test action.
-- **Inventory policy** — drag safety stock / review period / risk horizon, save, and
-  explain that the next analysis re-plans the catalogue.
-- **Scheduler** — the cron, timezone and the token-guarded Cloud Scheduler target.
-
----
-
-## 7. The proactive trigger (≈30s)
-
-Show that the agent runs without a human in the loop for analysis:
-
-```bash
-curl -s -X POST http://localhost:4000/api/scheduler/daily-analysis \
-  -H "x-scheduler-token: dev-scheduler-token" | jq
-```
-
-And that it rejects a bad token:
-
-```bash
-curl -s -o /dev/null -w "%{http_code}\n" \
-  -X POST http://localhost:4000/api/scheduler/daily-analysis
-# 401
-```
-
-In production the same endpoint is a Cloud Scheduler job. Locally, the same job also
-runs in-process on `SCHEDULER_CRON`.
-
----
-
-## 8. Close (≈15s)
-
-Recap the boundary:
-
-- **Deterministic engine** — every number, unit-tested.
-- **Gemini** — language only: intent, explanation, prioritisation, prose.
-- **Approval gate** — autonomous drafting, human execution.
-- **Fallbacks** — templates without a key, demo adapters without OAuth, so the demo
-  never dies on stage.
+The eval suite covers intent routing, grounding refusals and prompt-injection detection. The copilot
+(`/copilot`) answers only from tool results: ask it something outside the data and it says so.
 
 ---
 
 ## Reset the demo
 
-To replay from a clean dataset:
+Stop the API, then:
 
 ```bash
-pnpm db:push --force-reset
 pnpm db:seed
 ```
 
-The seed is deterministic, so the story is identical every time.
+The seed is deterministic: 500 SKUs, 10 suppliers, 45,000 sales rows and ~3,000 delivery observations.
+If you received stock or ran an approval during the demo, run the seed once more so the starting risk
+counts match `/dashboard`. `docker compose down -v && pnpm setup` is the full reset.
 
 ---
 
@@ -185,9 +159,11 @@ The seed is deterministic, so the story is identical every time.
 
 | Problem | Fix |
 | --- | --- |
-| Dashboard 401 | Re-login; cookie expired |
-| Empty dashboard | Run `pnpm db:seed`; check `docker compose ps` |
-| Agent run errors | Check API logs; Gemini key optional |
+| Dashboard 401 | Re-login; the cookie expired |
+| Empty dashboard | `pnpm db:seed`; check `docker compose ps` |
+| Agent run errors | Check the API log; Gemini is optional |
 | Approval sends nothing | Check `/settings` integration status; demo mode still records emails |
+| Level 3 button disabled | Set the level to 3 first |
+| Document apply refused | Map every unresolved SKU; check the exceptions queue |
 | Port 5433 busy | Change the mapping in `docker-compose.yml` and `DATABASE_URL` |
-| Port 3000/4000 busy | Change `API_PORT` / the Next dev port and the rewrite target |
+| Port 3000/4000 busy | Change the port and the Next rewrite target |

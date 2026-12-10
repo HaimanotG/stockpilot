@@ -1,7 +1,19 @@
-import { Body, Controller, Get, Param, Post, Query, Sse, type MessageEvent } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Query,
+  Sse,
+  type MessageEvent,
+} from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { z } from 'zod';
 import { CurrentUser, type AuthUser } from '../common/current-user.decorator';
+import { Public } from '../common/public.decorator';
 import { parseOrThrow } from '../common/zod';
 import { AgentService } from './agent.service';
 import { InboxSimulatorService } from './inbox-simulator.service';
@@ -19,6 +31,14 @@ const copilotSchema = z.object({
 });
 
 const dismissSchema = z.object({ note: z.string().min(3).max(500) });
+
+const ingestSchema = z.object({
+  from: z.string().min(3).max(200),
+  subject: z.string().min(1).max(300),
+  body: z.string().min(1).max(20_000),
+  messageId: z.string().max(200).optional(),
+  receivedAt: z.string().datetime().optional(),
+});
 
 const simulateSchema = z.object({
   persona: z.enum([
@@ -56,6 +76,27 @@ export class AgentController {
   simulateInbox(@Body() body: unknown) {
     const { persona } = parseOrThrow(simulateSchema, body, 'inbound simulation');
     return this.inbox.simulate(persona);
+  }
+
+  /**
+   * Gmail-shaped webhook. Public because Gmail cannot hold a session cookie;
+   * set `INBOUND_WEBHOOK_SECRET` and send it as `x-inbound-secret` to lock it.
+   */
+  @Public()
+  @Post('inbox/ingest')
+  inboxIngest(@Body() body: unknown, @Headers('x-inbound-secret') secret?: string) {
+    const expected = process.env.INBOUND_WEBHOOK_SECRET?.trim();
+    if (expected && secret !== expected) {
+      throw new ForbiddenException('Invalid inbound webhook secret');
+    }
+    const input = parseOrThrow(ingestSchema, body, 'inbound email');
+    return this.inbox.ingest({
+      fromEmail: input.from,
+      subject: input.subject,
+      body: input.body,
+      externalId: input.messageId,
+      receivedAt: input.receivedAt,
+    });
   }
 
   @Get('inbox')

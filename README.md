@@ -3,9 +3,10 @@
 **An AI inventory & procurement manager for small and mid-sized retailers.**
 
 StockPilot watches a retail catalogue, predicts stockouts, recommends replenishment
-quantities, drafts purchase orders and supplier emails, chases late deliveries, and
-writes a daily briefing. It runs on a schedule, and it **never sends anything without
-a human approval**.
+quantities, drafts purchase orders and supplier emails, reads supplier replies and
+delivery documents, chases late deliveries, and writes a daily briefing. It can run on
+a schedule, on an inbound email, or on a Telegram command — and it only sends when a
+human approves or a level-3 policy explicitly allows it.
 
 Built for the brain3.ai Full Stack AI Engineer assignment.
 
@@ -28,6 +29,20 @@ Gemini is used only for what it is good at:
 
 If the model is unavailable, the app falls back to deterministic templates and
 remains fully functional. The numbers are identical either way.
+
+The v1.2 surfaces on top of the v1.0 loop:
+
+- **Autonomy ladder (0–3)** with hard blocks, caps, an allow-list and a cancellable
+  15-minute hold on a policy-approved send.
+- **Inbound triage**: supplier replies are persisted, classified, and either applied
+  (ETA only), queued for approval or opened as an exception. Prompt injection is
+  detected and never followed.
+- **Receiving from a document**: a photographed or emulated delivery note is extracted
+  with per-field confidence, unresolved SKUs need owner confirmation, and the unchanged
+  three-way match decides whether stock moves.
+- **Telegram**: daily brief, delay alerts, approvals and photographed notes, with the
+  same atomic approval as the console.
+- **ROI backtest and an agent evaluation suite** with a numeric-grounding verifier.
 
 ---
 
@@ -170,6 +185,11 @@ Risk is based on **days of cover versus lead time**, not raw on-hand:
 | `/suppliers` | Directory with lead time, reliability, open value |
 | `/reports` | Daily report archive and rendered briefing |
 | `/settings` | Integrations, inventory policy, scheduler config |
+| `/receiving` | Open orders, delivery documents, three-way match, exceptions queue |
+| `/inbox` | Persisted supplier replies, classification, apply/queue/dismiss, Gmail-style ingest |
+| `/copilot` | Read-only decision copilot grounded on tool results |
+| `/policy` | Autonomy ladder, caps, level-3 evaluation and the cancellable hold |
+| `/telegram` | The bot thread, brief/alert/photo actions and approval by command |
 
 ---
 
@@ -237,14 +257,24 @@ Everything is environment-driven. Copy `.env.example` to `.env`.
 
 Policy can also be edited live at `/settings`; changes invalidate the analysis cache.
 
-See **`docs/INTEGRATIONS.md`** for Google OAuth setup and Cloud Scheduler wiring.
+### Channels
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | empty | Live Bot API delivery; empty records demo messages |
+| `TELEGRAM_CHAT_ID` | `demo-owner` | Destination chat |
+| `TELEGRAM_WEBHOOK_SECRET` | empty | Optional `x-telegram-bot-api-secret-token` |
+| `INBOUND_WEBHOOK_SECRET` | empty | Optional `x-inbound-secret` on the email ingest route |
+| `GEMINI_API_KEY` | empty | Enables Gemini text and delivery-note vision |
+
+See **`docs/INTEGRATIONS.md`** for Google OAuth setup, Cloud Scheduler wiring and the Telegram webhook.
 
 ---
 
 ## API overview
 
-All routes are under `/api`. Everything except login, health, the OAuth callback and
-the token-guarded scheduler requires the `sp_token` cookie.
+All routes are under `/api`. Everything except login, health, the OAuth callback, the
+token-guarded scheduler and the two webhooks requires the `sp_token` cookie.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -278,6 +308,30 @@ the token-guarded scheduler requires the `sp_token` cookie.
 | `POST` | `/integrations/test-email` | Send test email |
 | `POST` | `/scheduler/daily-analysis` | Scheduled run (token) |
 | `POST` | `/scheduler/supplier-followup` | Scheduled chase (token) |
+| `POST` | `/agent/copilot` | Grounded decision copilot |
+| `POST` | `/agent/inbox/simulate` | Generate and persist a supplier reply |
+| `POST` | `/agent/inbox/ingest` | Gmail-shaped webhook (public; optional `x-inbound-secret`) |
+| `GET` | `/agent/inbox` | Persisted inbound queue |
+| `POST` | `/agent/inbox/:id/apply` | Apply the safe part or queue an approval |
+| `POST` | `/agent/inbox/:id/dismiss` | Dismiss with a note |
+| `GET` | `/receiving/orders` | Orders open for receiving |
+| `GET` | `/receiving/orders/:id` | Receipt workspace |
+| `POST` | `/receiving/orders/:id/preview` | Three-way match preview |
+| `POST` | `/receiving/orders/:id/apply` | Receive and run the match |
+| `POST` | `/receiving/orders/:id/documents` | Extract a delivery note (template or Gemini vision) |
+| `POST` | `/receiving/documents/:id/apply` | Apply an extracted document |
+| `GET` | `/receiving/exceptions` | Exceptions queue |
+| `POST` | `/receiving/exceptions/:id/resolve` | Resolve with a note |
+| `GET` | `/policy` | Ladder, limits and per-order evaluation |
+| `PUT` | `/policy` | Set level and limits |
+| `POST` | `/policy/orders/:id/send` | Level-3 send (held) |
+| `POST` | `/policy/orders/:id/release` | Release a held send |
+| `POST` | `/policy/orders/:id/cancel` | Cancel a held send |
+| `GET` | `/telegram/status` | Mode, thread, counts |
+| `POST` | `/telegram/brief` | Send the daily brief |
+| `POST` | `/telegram/alert` | Send a supplier delay alert |
+| `POST` | `/telegram/inbound` | Run a bot command |
+| `POST` | `/telegram/webhook` | Public Bot API webhook |
 | `GET` | `/health` | Liveness + DB + modes |
 
 ---
@@ -298,12 +352,18 @@ See `docs/ARCHITECTURE.md` for the full design and `docs/SRS.md` for requirement
 ## Testing
 
 ```bash
+./scripts/verify.sh full   # core + agent + eval + schema drift
 pnpm --filter @stockpilot/core test
+pnpm --filter @stockpilot/agent test
+pnpm eval                  # 59-case copilot/classifier evaluation
 ```
 
-The suite covers demand blending, pack/MOQ rounding, the (s, S) threshold, risk
-boundaries, ABC classification, supplier grouping, minimum-order filtering, dead
-stock and delay detection.
+The core suite covers demand blending (with stockout censoring), learned lead times,
+z-based safety stock, pack/MOQ rounding, the (s, S) threshold, risk boundaries, ABC
+classification, supplier ranking, budget optimisation, the three-way match and the
+backtest. The agent suite covers the runtime, the verifier, the policy ladder, the
+copilot and the reply classifier; `pnpm eval` measures intent routing, grounding
+refusals and prompt-injection detection.
 
 ---
 
@@ -327,4 +387,6 @@ stock and delay detection.
 - [`docs/SRS-v1.2-GAP-ANALYSIS.md`](docs/SRS-v1.2-GAP-ANALYSIS.md) — v1.0 → v1.2 delta and build plan
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — system design and flows (v1.0 as built)
 - [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md) — Google, Gemini, Scheduler setup
-- [`docs/DEMO.md`](docs/DEMO.md) — a five-minute walkthrough
+- [`docs/DEMO.md`](docs/DEMO.md) — the twelve-minute walkthrough
+- [`docs/BUILD-STATE.md`](docs/BUILD-STATE.md) — live handoff, phase status and contracts
+- [`docs/phases/`](docs/phases/) — one executed brief per phase
