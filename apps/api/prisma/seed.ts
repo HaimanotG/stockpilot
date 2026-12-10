@@ -364,6 +364,10 @@ function walkStock(input: WalkInput): WalkResult {
 async function main() {
   console.log('Clearing existing demo data...');
   await prisma.agentEvent.deleteMany();
+  await prisma.receivingDocument.deleteMany();
+  await prisma.receivingException.deleteMany();
+  await prisma.inboundMessage.deleteMany();
+  await prisma.telegramMessage.deleteMany();
   await prisma.deliveryFollowUp.deleteMany();
   await prisma.supplierEmail.deleteMany();
   await prisma.purchaseOrderLine.deleteMany();

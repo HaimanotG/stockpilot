@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { parseOrThrow } from '../common/zod';
+import { DocumentService } from './document.service';
 import { ReceivingService } from './receiving.service';
 
 const receiveSchema = z.object({
@@ -27,7 +28,10 @@ const resolveSchema = z.object({ note: z.string().min(3).max(500) });
 
 @Controller('receiving')
 export class ReceivingController {
-  constructor(private readonly receiving: ReceivingService) {}
+  constructor(
+    private readonly receiving: ReceivingService,
+    private readonly documents: DocumentService,
+  ) {}
 
   @Get('orders')
   openOrders() {
@@ -47,6 +51,21 @@ export class ReceivingController {
   @Post('orders/:id/apply')
   apply(@Param('id') id: string, @Body() body: unknown) {
     return this.receiving.apply(id, parseOrThrow(receiveSchema, body, 'receipt'));
+  }
+
+  @Get('orders/:id/documents')
+  listDocuments(@Param('id') id: string) {
+    return this.documents.list(id);
+  }
+
+  @Post('orders/:id/documents')
+  extractDocument(@Param('id') id: string, @Body() body: unknown) {
+    return this.documents.extract(id, body);
+  }
+
+  @Post('documents/:id/apply')
+  applyDocument(@Param('id') id: string, @Body() body: unknown) {
+    return this.documents.apply(id, body);
   }
 
   @Get('exceptions')

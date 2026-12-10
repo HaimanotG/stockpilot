@@ -5,10 +5,10 @@ Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
 **Git:** baseline `cdda102`, P0 `d7417bf`, P1 `3c83007`, P2 `f69cfc3`, P3 `0aa2173`, P4 `2ea8efa`,
-P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`; Phase 6 ships with this file (latest commit
-in `git log`).
-**Current phase:** Phase 6 complete (Telegram channel). Next: Phase 7 — close the ingest and document
-  gaps and capture the demo script. Brief at `docs/phases/P7-polish.md`.
+P4b `e0c0460`, P4c `61b8ad9`, P5a `54b8b14`, P5c `e0fbcfb`, P6 `c730e9d`; Phase 7a ships with this
+file (latest commit in `git log`).
+**Current phase:** Phase 7a complete (delivery-note extraction). Next: Phase 7b — Gmail/webhook
+ingest and the recorded demo script. Brief at `docs/phases/P7b-demo.md`.
 
 ---
 
@@ -24,7 +24,7 @@ in `git log`).
 | 4b | Decision copilot, inbound simulator, eval suite | 🟢 green | AC-17, AC-11, AC-20 |
 | 4c | Receiving + three-way match + exceptions queue | 🟢 green | FR-37–FR-40, AC-12 |
 | 5a | Persisted inbound triage + apply/undo | 🟢 green (simulator source); Gmail/webhook next | AC-8, AC-10, AC-11 |
-| 5b | Persisted receiving documents + partial receipts | 🟡 manual receipt + match green; document upload next | AC-12 |
+| 5b | Delivery-note extraction in front of the match | 🟢 green (template + optional Gemini vision) | FR-37, AC-12 |
 | 5c | Autonomy ladder + policy center + 15-min hold | 🟢 green | AC-15, AC-19 |
 | 6 | Telegram channel (brief, alerts, approvals, photo) | 🟢 green (demo mode); live bot needs a token | AC-9, AC-19 |
 | 7 | Copilot + evaluation suite | 🟢 deterministic copilot + eval shipped; live Gemini optional | AC-17, AC-20 |
@@ -131,6 +131,9 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | Policy uses the supplier's contracted reliability, not the raw last-10 on-time rate | The seeded delivery history is deliberately harsh; the contract score is the commercial fact the owner set |
 | 2026-12-10 | Telegram shares one handler between the webhook and the console simulator | AC-9/AC-19 can be demonstrated offline, and a real token changes delivery only, not behaviour |
 | 2026-12-10 | Telegram approval calls the same atomic `approve` as the console | A tap on both channels cannot send twice (AC-6) |
+| 2026-12-10 | Extraction produces candidates only; the three-way match and `apply` are unchanged | FR-37 is an input path, not a second way to move stock |
+| 2026-12-10 | The template document is composed from the PO, never invented | A demo price or quantity must trace to a real order line |
+| 2026-12-10 | An unresolved SKU blocks apply until the owner maps it | FR-37 requires owner confirmation; guessing a SKU is a stock error |
 
 ---
 
@@ -157,7 +160,8 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 - Inbound messages are persisted and actionable; the source is the simulator. A Gmail/webhook
   poller that feeds `InboundMessage` is still missing (the classifier and decision table are final).
 - `find_transfer_options` reports the single-store demo constraint.
-- Receiving accepts manual lines or a typed invoice; photo/PDF extraction (FR-37) is not wired yet.
+- Extraction is live for the template path; Gemini vision needs `GEMINI_API_KEY` and a base64 image.
+  Partial receipts still go through supplier comms rather than a short receipt, by design.
 - The autonomy ladder is exposed at `/policy` with a level-3 send and a cancellable hold.
 - The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
   the same grounding/verifier path.
@@ -312,9 +316,27 @@ outbound.
 
 ---
 
+## Document facts (Phase 7a)
+
+| Contract | Value |
+| --- | --- |
+| Model | `ReceivingDocument`: kind, fileName, source, documentNumber/date, supplier, total, confidence, fields JSON, lines JSON, status, applyResult |
+| Routes | `GET/POST /api/receiving/orders/:id/documents`, `POST /api/receiving/documents/:id/apply` |
+| Sources | `TEMPLATE` (composed from the PO, no image needed) or `GEMINI` (vision, when a key and base64 image are supplied) |
+| Scenarios | `clean`, `price` (+3% on one line), `unknown` (one line has an unrecognised SKU), `duplicate` (reuses a processed invoice number), `total` (+25 on the total) |
+| Resolution | A line resolves only when its raw SKU is on the PO; otherwise `resolvedSku: null`, confidence ≤ 0.4, and apply is refused until the owner maps it |
+| Apply | Builds the same `ReceiveInput` and calls `ReceivingService.apply`; the unchanged three-way match decides. On success `MATCHED`, on a dirty match `EXCEPTION` with evidence |
+| Evidence | Per-field and per-line confidence; the exceptions queue keeps the document number and the expected/actual values |
+
+Smoke: clean document applied 4 lines and closed `PO-20261209-006` (`RECEIVED`); a +3% price
+document raised `PRICE_VARIANCE`; an unknown SKU was refused until mapped, then applied; a duplicate
+invoice raised `DUPLICATE_INVOICE`.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P7-polish.md`. Close the remaining gaps: Gmail/webhook poller feeding
-`InboundMessage`, photo/PDF extraction in front of the receiving payload, and a copilot eval case per
-new surface. Then run the full demo script end to end and capture the numbers for the README. Gate:
-`./scripts/verify.sh full` + `pnpm build`.
+Write `docs/phases/P7b-demo.md`. Add a Gmail-shaped webhook that inserts `InboundMessage` rows (the
+classifier and apply path stay unchanged), then run the full demo script end to end — analysis,
+approval, inbound delay, document receive, policy hold, Telegram — and capture the numbers for the
+README. Gate: `./scripts/verify.sh full` + `pnpm build`.

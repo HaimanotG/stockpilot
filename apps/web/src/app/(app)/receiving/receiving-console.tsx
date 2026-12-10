@@ -85,6 +85,32 @@ interface QueueItem {
   createdAt: string;
 }
 
+interface DocumentLine {
+  rawSku: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  confidence: number;
+  resolvedSku: string | null;
+}
+
+interface DeliveryDocument {
+  id: string;
+  poNumber: string;
+  kind: string;
+  fileName: string;
+  source: string;
+  documentNumber: string | null;
+  documentDate: string | null;
+  supplierName: string | null;
+  total: number | null;
+  confidence: number;
+  fields: Record<string, number>;
+  lines: DocumentLine[];
+  status: string;
+  needsConfirmation: string[];
+}
+
 interface DraftLine {
   sku: string;
   name: string;
@@ -106,6 +132,10 @@ export function ReceivingConsole({ orders: initialOrders }: { orders: OpenOrder[
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<'preview' | 'apply' | null>(null);
+  const [document, setDocument] = useState<DeliveryDocument | null>(null);
+  const [scenario, setScenario] = useState<'clean' | 'price' | 'unknown' | 'total' | 'duplicate'>('clean');
+  const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [docPending, setDocPending] = useState(false);
 
   const refreshQueue = useCallback(async () => {
     const items = await apiClient.get<QueueItem[]>('/receiving/exceptions').catch(() => []);
@@ -120,6 +150,8 @@ export function ReceivingConsole({ orders: initialOrders }: { orders: OpenOrder[
   const loadWorkspace = useCallback(async (id: string) => {
     setError(null);
     setResult(null);
+    setDocument(null);
+    setMapping({});
     const space = await apiClient.get<Workspace>(`/receiving/orders/${id}`).catch((caught) => {
       setError(caught instanceof ApiError ? caught.message : 'Could not open this order.');
       return null;
@@ -199,6 +231,65 @@ export function ReceivingConsole({ orders: initialOrders }: { orders: OpenOrder[
       setError(caught instanceof ApiError ? caught.message : 'Receipt failed.');
     } finally {
       setPending(null);
+    }
+  }
+
+  async function extractDocument() {
+    if (!selected) return;
+    setDocPending(true);
+    setError(null);
+    try {
+      const doc = await apiClient.post<DeliveryDocument>(
+        `/receiving/orders/${selected}/documents`,
+        { kind: 'PHOTO', scenario },
+      );
+      setDocument(doc);
+      setMapping(
+        Object.fromEntries(
+          doc.lines
+            .filter((line) => !line.resolvedSku)
+            .map((line) => [line.rawSku, line.rawSku.replace(/^UNK-/, '')]),
+        ),
+      );
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Extraction failed.');
+    } finally {
+      setDocPending(false);
+    }
+  }
+
+  async function applyDocument() {
+    if (!document) return;
+    setDocPending(true);
+    setError(null);
+    try {
+      const lines = document.lines.map((line) => ({
+        sku: line.resolvedSku ?? mapping[line.rawSku] ?? '',
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+      }));
+      if (lines.some((line) => line.sku.length === 0)) {
+        setError('Map every unresolved line to a SKU before applying.');
+        return;
+      }
+      const response = await apiClient.post<{ document: DeliveryDocument; result: ApplyResult }>(
+        `/receiving/documents/${document.id}/apply`,
+        { lines },
+      );
+      setResult(response.result);
+      setDocument(response.document);
+      await Promise.all([refreshQueue(), refreshOrders()]);
+      if (response.result.applied) {
+        setSelected(null);
+        setWorkspace(null);
+        setLines([]);
+      } else {
+        setDocument(null);
+      }
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The document could not be applied.');
+    } finally {
+      setDocPending(false);
     }
   }
 
@@ -303,6 +394,138 @@ export function ReceivingConsole({ orders: initialOrders }: { orders: OpenOrder[
                   </li>
                 ))}
               </ul>
+            )}
+          </div>
+        )}
+
+        {workspace && (
+          <div className="card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-4 py-3">
+              <div>
+                <div className="label">Delivery document</div>
+                <div className="mt-1 text-sm font-medium text-paper">
+                  {document
+                    ? `${document.fileName} · ${document.source.toLowerCase()}`
+                    : 'Photograph or scan the note, then match it'}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={scenario}
+                  onChange={(event) => setScenario(event.target.value as typeof scenario)}
+                  className="rounded-lg border border-line-soft bg-white/[0.02] px-2 py-1.5 font-mono text-[10px] text-paper outline-none focus:border-signal/40"
+                >
+                  <option value="clean">Clean document</option>
+                  <option value="price">Price variance</option>
+                  <option value="unknown">Unknown SKU</option>
+                  <option value="duplicate">Duplicate invoice</option>
+                  <option value="total">Total mismatch</option>
+                </select>
+                <button
+                  onClick={() => void extractDocument()}
+                  disabled={docPending}
+                  className="btn h-8 text-[11px]"
+                >
+                  {docPending ? 'Extracting…' : 'Extract document'}
+                </button>
+              </div>
+            </div>
+            {document && (
+              <>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-line-soft bg-white/[0.01] px-4 py-2 text-[10px] text-muted">
+                  <span>
+                    number <span className="font-mono text-paper">{document.documentNumber || '—'}</span>
+                    <Confidence value={document.fields.documentNumber} />
+                  </span>
+                  <span>
+                    date <span className="font-mono text-paper">{document.documentDate || '—'}</span>
+                  </span>
+                  <span>
+                    total <span className="font-mono text-paper">{document.total ?? '—'}</span>
+                    <Confidence value={document.fields.total} />
+                  </span>
+                  <span>
+                    supplier <span className="font-mono text-paper">{document.supplierName || '—'}</span>
+                  </span>
+                  <span className="font-mono uppercase tracking-[0.08em] text-faint">
+                    {document.status}
+                  </span>
+                </div>
+                <div className="max-h-[260px] overflow-y-auto">
+                  <table className="w-full text-[11px]">
+                    <thead>
+                      <tr className="border-b border-line-soft text-left font-mono text-[9px] uppercase tracking-[0.08em] text-faint">
+                        <th className="px-4 py-2 font-normal">Extracted SKU</th>
+                        <th className="px-2 py-2 font-normal">Description</th>
+                        <th className="px-2 py-2 text-right font-normal">Qty</th>
+                        <th className="px-2 py-2 text-right font-normal">Price</th>
+                        <th className="px-4 py-2 text-right font-normal">Confidence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {document.lines.map((line) => (
+                        <tr key={line.rawSku} className="border-b border-line-soft last:border-0">
+                          <td className="px-4 py-2 font-mono text-paper">
+                            {line.resolvedSku ?? line.rawSku}
+                            {!line.resolvedSku && (
+                              <span className="ml-1 rounded-full border border-high/30 bg-high/[0.08] px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-[0.08em] text-high">
+                                map
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 text-muted">{line.description}</td>
+                          <td className="num px-2 py-2 text-right text-paper">{line.quantity}</td>
+                          <td className="num px-2 py-2 text-right text-paper">{line.unitPrice}</td>
+                          <td className="px-4 py-2 text-right">
+                            <Confidence value={line.confidence} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {document.needsConfirmation.length > 0 && (
+                  <div className="space-y-2 border-t border-high/20 bg-high/[0.04] px-4 py-3">
+                    <div className="text-[10px] text-high">
+                      The model could not resolve these lines. Confirm the SKU before applying (FR-37).
+                    </div>
+                    {document.lines
+                      .filter((line) => !line.resolvedSku)
+                      .map((line) => (
+                        <label key={line.rawSku} className="flex items-center gap-2 text-[10px]">
+                          <span className="font-mono text-muted">{line.rawSku}</span>
+                          <span className="text-faint">→</span>
+                          <select
+                            value={mapping[line.rawSku] ?? ''}
+                            onChange={(event) =>
+                              setMapping((current) => ({ ...current, [line.rawSku]: event.target.value }))
+                            }
+                            className="rounded border border-line-soft bg-white/[0.02] px-2 py-1 font-mono text-[10px] text-paper outline-none focus:border-signal/40"
+                          >
+                            <option value="">Choose SKU…</option>
+                            {lines.map((option) => (
+                              <option key={option.sku} value={option.sku}>
+                                {option.sku} · {option.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-line-soft px-4 py-2.5">
+                  <span className="text-[10px] text-faint">
+                    Extraction is grounded on the purchase order; nothing reaches stock until the match is clean.
+                  </span>
+                  <button
+                    onClick={() => void applyDocument()}
+                    disabled={docPending || document.status !== 'EXTRACTED'}
+                    className="btn btn-primary h-7 text-[10px] disabled:opacity-50"
+                  >
+                    {document.status === 'EXTRACTED' ? 'Apply document' : `Document ${document.status.toLowerCase()}`}
+                  </button>
+                </div>
+              </>
             )}
           </div>
         )}
@@ -454,6 +677,20 @@ function ExceptionCard({ item, onResolve }: { item: QueueItem; onResolve: (id: s
         </button>
       )}
     </div>
+  );
+}
+
+function Confidence({ value }: { value?: number }) {
+  if (value === undefined) return null;
+  return (
+    <span
+      className={cn(
+        'ml-1.5 font-mono text-[9px]',
+        value >= 0.9 ? 'text-ok' : value >= 0.7 ? 'text-high' : 'text-critical',
+      )}
+    >
+      {Math.round(value * 100)}%
+    </span>
   );
 }
 

@@ -214,6 +214,7 @@ model PurchaseOrder {
   emails              SupplierEmail[]
   followUps           DeliveryFollowUp[]
   receivingExceptions ReceivingException[]
+  documents           ReceivingDocument[]
   InboundMessage      InboundMessage[]
 
   @@index([supplierId])
@@ -398,6 +399,34 @@ model ReceivingException {
 
   @@index([status])
   @@index([purchaseOrderId])
+}
+
+/// A photographed, scanned or emulated delivery note / invoice. Extraction is
+/// stored with per-field confidence so the three-way match can show its evidence
+/// (SRS FR-37, FR-40).
+model ReceivingDocument {
+  id              String    @id @default(cuid())
+  purchaseOrderId String
+  poNumber        String
+  kind            String    @default("PHOTO")
+  fileName        String
+  source          String    @default("TEMPLATE")
+  documentNumber  String?
+  documentDate    String?
+  supplierName    String?
+  total           Float?
+  confidence      Float     @default(0)
+  fields          Json?
+  lines           Json?
+  status          String    @default("EXTRACTED")
+  applyResult     Json?
+  createdAt       DateTime  @default(now())
+  processedAt     DateTime?
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseOrderId])
+  @@index([status])
 }
 
 /// One inbound supplier message and the decision the agent made about it
