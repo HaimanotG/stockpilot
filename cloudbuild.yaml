@@ -1,0 +1,19 @@
+substitutions:
+  _DOCKERFILE: Dockerfile.api
+  _IMAGE: ''
+  _BUILD_ARGS: ''
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - docker build -f "$_DOCKERFILE" $_BUILD_ARGS -t "$_IMAGE" .
+    env:
+      - DOCKER_BUILDKIT=1
+
+images:
+  - $_IMAGE
+
+options:
+  logging: CLOUD_LOGGING_ONLY

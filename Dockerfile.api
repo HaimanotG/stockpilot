@@ -1,0 +1,63 @@
+# syntax=docker/dockerfile:1
+#
+# StockPilot API (NestJS). Build from the repository root:
+#   docker build -f Dockerfile.api -t stockpilot-api .
+#
+# The build context must be the monorepo root so the pnpm workspace resolves
+# @stockpilot/core and @stockpilot/agent.
+
+ARG NODE_VERSION=22
+
+FROM node:${NODE_VERSION}-slim AS base
+ENV PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH \
+    CI=true
+RUN corepack enable \
+ && corepack prepare pnpm@10.25.0 --activate \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /repo
+
+# --- dependencies ----------------------------------------------------------
+FROM base AS deps
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/agent/package.json packages/agent/
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+# The root "prepare" script builds @stockpilot/core, so its source has to exist
+# before `pnpm install` runs.
+COPY packages/core packages/core
+RUN pnpm install --frozen-lockfile
+
+# --- build -----------------------------------------------------------------
+FROM deps AS build
+COPY . .
+# prisma.config.ts calls env('DATABASE_URL') even for `prisma generate`.
+# This placeholder is never used to open a connection.
+ENV DATABASE_URL="postgresql://build:build@127.0.0.1:5432/build"
+# Never trust an incremental cache or a stale output copied in with the context.
+RUN rm -rf apps/api/dist apps/api/tsconfig.tsbuildinfo packages/*/dist packages/*/tsconfig.tsbuildinfo
+RUN pnpm --filter @stockpilot/core build \
+ && pnpm --filter @stockpilot/agent build \
+ && pnpm --filter @stockpilot/api prisma:generate \
+ && pnpm --filter @stockpilot/api build \
+ # Self-contained production node_modules (workspace links resolved).
+ && pnpm --filter @stockpilot/api --prod --legacy deploy /out
+
+# --- runtime ---------------------------------------------------------------
+FROM node:${NODE_VERSION}-slim AS runtime
+ENV NODE_ENV=production \
+    API_PORT=8080 \
+    PORT=8080
+WORKDIR /app
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/package.json ./package.json
+COPY --from=build /out/node_modules ./node_modules
+COPY --from=build /out/dist ./dist
+USER node
+EXPOSE 8080
+CMD ["node", "dist/main.js"]

@@ -1,0 +1,60 @@
+# syntax=docker/dockerfile:1
+#
+# StockPilot web console (Next.js, standalone output). Build from the repo root:
+#   docker build -f Dockerfile.web \
+#     --build-arg API_INTERNAL_URL=https://stockpilot-api-xxxx.run.app -t stockpilot-web .
+#
+# API_INTERNAL_URL is baked into the /api/backend rewrite at build time, so it
+# must be known before this image is built. The same value is read at runtime by
+# server components (apps/web/src/lib/api-server.ts), so also set it as an env var.
+
+ARG NODE_VERSION=22
+
+FROM node:${NODE_VERSION}-slim AS base
+ENV PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH \
+    CI=true
+RUN corepack enable \
+ && corepack prepare pnpm@10.25.0 --activate
+WORKDIR /repo
+
+# --- dependencies ----------------------------------------------------------
+FROM base AS deps
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/agent/package.json packages/agent/
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/core packages/core
+RUN pnpm install --frozen-lockfile
+
+# --- build -----------------------------------------------------------------
+FROM deps AS build
+# Baked into routes-manifest.json (the /api/backend proxy).
+ARG API_INTERNAL_URL=http://localhost:4000
+ENV API_INTERNAL_URL=$API_INTERNAL_URL \
+    NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_STANDALONE=1
+COPY . .
+RUN rm -rf apps/web/.next packages/*/dist packages/*/tsconfig.tsbuildinfo
+RUN pnpm --filter @stockpilot/core build \
+ && pnpm --filter @stockpilot/web build
+
+# --- runtime ---------------------------------------------------------------
+FROM node:${NODE_VERSION}-slim AS runtime
+# Needed at runtime by server components (lib/api-server.ts) as well as at build
+# time for the /api/backend rewrite, so redeclare the arg here.
+ARG API_INTERNAL_URL=http://localhost:4000
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOSTNAME=0.0.0.0 \
+    API_INTERNAL_URL=$API_INTERNAL_URL \
+    NEXT_TELEMETRY_DISABLED=1
+WORKDIR /app
+# Standalone bundle mirrors the monorepo layout (outputFileTracingRoot = repo root).
+COPY --from=build /repo/apps/web/.next/standalone ./
+COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
+COPY --from=build /repo/apps/web/public ./apps/web/public
+USER node
+EXPOSE 8080
+CMD ["node", "apps/web/server.js"]

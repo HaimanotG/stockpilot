@@ -17,7 +17,8 @@ const str = (value: string | undefined, fallback = ''): string => (value ?? '').
 export type GoogleMode = 'auto' | 'demo' | 'real';
 
 export const appConfig = {
-  port: num(process.env.API_PORT, 4000),
+  // API_PORT wins locally; managed platforms (Cloud Run, Render, Fly) inject PORT.
+  port: num(process.env.API_PORT ?? process.env.PORT, 4000),
   webUrl: str(process.env.WEB_PUBLIC_URL, 'http://localhost:3000'),
   apiUrl: str(process.env.API_PUBLIC_URL, 'http://localhost:4000'),
   jwtSecret: str(process.env.JWT_SECRET, 'stockpilot-development-secret-change-me'),

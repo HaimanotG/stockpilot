@@ -1,0 +1,24 @@
+# Build context for Dockerfile.api / Dockerfile.web (repo root).
+**/node_modules
+**/.next
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/src/generated
+**/playwright-report
+**/test-results
+**/.screenshots
+
+.env
+.env.*
+!.env.example
+
+.git
+.github
+.gcloudignore
+docs
+scripts
+*.md
+!README.md
+.DS_Store
+*.log

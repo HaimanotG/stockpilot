@@ -9,12 +9,15 @@
     "build": "pnpm --filter @stockpilot/core build && pnpm --filter @stockpilot/api build && pnpm --filter @stockpilot/web build",
     "test": "pnpm --filter @stockpilot/core test",
     "eval": "pnpm --filter @stockpilot/agent eval",
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:full": "node scripts/smoke.mjs --full",
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down",
     "db:push": "pnpm --filter @stockpilot/api db:push",
     "db:seed": "pnpm --filter @stockpilot/core build && pnpm --filter @stockpilot/api db:seed",
     "db:studio": "pnpm --filter @stockpilot/api db:studio",
-    "setup": "pnpm install && pnpm --filter @stockpilot/core build && pnpm db:up && sleep 3 && pnpm db:push && pnpm db:seed"
+    "setup": "pnpm install && pnpm --filter @stockpilot/core build && pnpm db:up && sleep 3 && pnpm db:push && pnpm db:seed",
+    "deploy:gcp": "bash scripts/deploy-gcp.sh"
   },
   "engines": {
     "node": ">=20.9"
