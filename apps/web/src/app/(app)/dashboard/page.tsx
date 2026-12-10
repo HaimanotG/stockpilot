@@ -6,6 +6,8 @@ import { AreaChart, RiskSplit } from '@/components/charts';
 import { AbcBadge, Card, CoverMeter, RiskBadge, SectionLabel, StatusBadge } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { RunAgentButton } from '@/components/run-agent-button';
+import { RoiCard } from '@/components/roi-card';
+import { BudgetPlanner } from '@/components/budget-planner';
 
 export const dynamic = 'force-dynamic';
 
@@ -173,6 +175,10 @@ export default async function DashboardPage() {
           </div>
         </div>
       </Card>
+
+      <RoiCard roi={data.roi} />
+
+      <BudgetPlanner capitalRequired={summary.capitalRequired} />
 
       {/* Trend + categories */}
       <div className="grid gap-4 xl:grid-cols-[1.65fr_1fr]">

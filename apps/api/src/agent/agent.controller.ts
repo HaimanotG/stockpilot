@@ -9,6 +9,10 @@ const commandSchema = z.object({
   text: z.string().min(3).max(500),
 });
 
+const analyzeSchema = z.object({
+  budget: z.number().min(0).optional(),
+});
+
 @Controller('agent')
 export class AgentController {
   constructor(private readonly agent: AgentService) {}
@@ -20,8 +24,14 @@ export class AgentController {
   }
 
   @Post('analyze')
-  analyze(@CurrentUser() user: AuthUser) {
-    return this.agent.executeAnalysis('MANUAL', undefined, { name: user.name, company: user.company });
+  analyze(@Body() body: unknown, @CurrentUser() user: AuthUser) {
+    const { budget } = parseOrThrow(analyzeSchema, body ?? {}, 'analysis');
+    return this.agent.executeAnalysis(
+      'MANUAL',
+      undefined,
+      { name: user.name, company: user.company },
+      budget,
+    );
   }
 
   @Post('follow-ups')

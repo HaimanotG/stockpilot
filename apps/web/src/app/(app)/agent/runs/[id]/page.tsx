@@ -4,32 +4,11 @@ import { apiGet } from '@/lib/api-server';
 import { dateTime, duration, money, num, statusLabel, timeShort } from '@/lib/format';
 import type { AgentRunDetail } from '@/lib/types';
 import { Card, SectionLabel, StatusBadge } from '@/components/ui';
-import { Icon, type IconName } from '@/components/icons';
+import { Icon } from '@/components/icons';
+import { LiveTrace } from '@/components/live-trace';
 import { Markdown } from '@/components/markdown';
 
 export const dynamic = 'force-dynamic';
-
-const LEVEL_DOT: Record<string, string> = {
-  success: 'bg-ok text-ok',
-  info: 'bg-info text-info',
-  warn: 'bg-high text-high',
-  error: 'bg-critical text-critical',
-};
-
-const PHASE_ICON: Record<string, IconName> = {
-  ingest: 'sheet',
-  analyse: 'inventory',
-  analyze: 'inventory',
-  recommend: 'sparkle',
-  suppliers: 'truck',
-  reason: 'brain',
-  approval: 'shield',
-  draft: 'orders',
-  execution: 'send',
-  decision: 'shield',
-  report: 'reports',
-  error: 'alert',
-};
 
 export default async function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -97,34 +76,7 @@ export default async function RunPage({ params }: { params: Promise<{ id: string
             </div>
             <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-faint">seq · phase · outcome</span>
           </div>
-          <ol className="divide-y divide-line-soft">
-            {run.events.map((event) => {
-              const icon = PHASE_ICON[event.phase.toLowerCase()] ?? 'agent';
-              const dot = LEVEL_DOT[event.level] ?? 'bg-faint text-faint';
-              return (
-                <li key={event.id} className="flex gap-3 px-5 py-3.5">
-                  <div className="flex flex-col items-center">
-                    <span className="num flex h-6 w-6 items-center justify-center rounded-full border border-line bg-white/[0.02] text-[9px] text-faint">
-                      {String(event.seq).padStart(2, '0')}
-                    </span>
-                    <span className={`mt-2 h-1.5 w-1.5 rounded-full ${dot.split(' ')[0]}`} />
-                  </div>
-                  <div className="min-w-0 flex-1 pb-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Icon name={icon} className="h-3.5 w-3.5 text-faint" />
-                      <span className="text-[12px] font-medium text-paper">{event.title}</span>
-                      <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-faint">
-                        {event.phase} · {timeShort(event.createdAt)}
-                      </span>
-                    </div>
-                    {event.detail && (
-                      <p className="mt-1 text-[11px] leading-relaxed text-muted">{event.detail}</p>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+          <LiveTrace runId={run.id} status={run.status} initialEvents={run.events} />
         </Card>
 
         <div className="space-y-4">

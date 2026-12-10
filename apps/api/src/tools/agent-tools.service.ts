@@ -21,6 +21,7 @@ import {
 import { z } from 'zod';
 import { AiService, type SupplierEmailInput } from '../ai/ai.service';
 import { AnalysisService } from '../analysis/analysis.service';
+import { budgetCandidates } from '../analysis/budget';
 import { todayKey } from '../common/dates';
 import { nextPoNumber } from '../common/po-number';
 import { IntegrationsService } from '../integrations/integrations.service';
@@ -374,7 +375,7 @@ export class AgentToolsService {
         }),
         async (args) => {
           const portfolio = await this.analysis.getPortfolio();
-          const lines = buildBudgetLines(portfolio.analyses, portfolio.policy.reviewPeriodDays);
+          const lines = budgetCandidates(portfolio.analyses, portfolio.policy.reviewPeriodDays);
           const plan = optimiseBudget(lines, args.budget);
           return {
             budget: plan.budget,
@@ -1057,16 +1058,47 @@ export class AgentToolsService {
     if (args.budget !== undefined) {
       const funded = new Set(
         optimiseBudget(
-          buildBudgetLines(portfolio.analyses, portfolio.policy.reviewPeriodDays),
+          budgetCandidates(portfolio.analyses, portfolio.policy.reviewPeriodDays),
           args.budget,
         ).decisions
           .filter((decision) => decision.option !== 'skip')
           .map((decision) => decision.sku),
       );
+
+      // The optimiser chooses SKUs, but a PO line is charged at the supplier's
+      // pack-rounded quantity, which can be larger than the option it funded.
+      // Take lines risk-first until the cash runs out so the batch can never
+      // exceed the owner's limit (AC-5).
+      const riskRank: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+      const riskBySku = new Map(
+        portfolio.analyses.map((analysis) => [analysis.sku, analysis.risk as string]),
+      );
+      const flat = plans.flatMap((plan) =>
+        plan.lines
+          .filter((line) => funded.has(line.sku))
+          .map((line) => ({ plan, line, risk: riskRank[riskBySku.get(line.sku) ?? 'LOW'] ?? 3 })),
+      );
+      flat.sort(
+        (a, b) =>
+          a.risk - b.risk ||
+          b.line.lineTotal - a.line.lineTotal ||
+          a.line.sku.localeCompare(b.line.sku),
+      );
+
+      let remaining = round2(args.budget);
+      const kept = new Map<string, typeof plans[number]['lines']>();
+      for (const { plan, line } of flat) {
+        if (line.lineTotal > remaining + 1e-6) continue;
+        remaining = round2(remaining - line.lineTotal);
+        const lines = kept.get(plan.supplier.id) ?? [];
+        lines.push(line);
+        kept.set(plan.supplier.id, lines);
+      }
+
       plans = plans
         .map((plan) => ({
           ...plan,
-          lines: plan.lines.filter((line) => funded.has(line.sku)),
+          lines: kept.get(plan.supplier.id) ?? [],
         }))
         .filter((plan) => plan.lines.length > 0)
         .map((plan) => ({
@@ -1328,22 +1360,3 @@ function parseTiers(value: unknown): Array<{ quantity: number; unitPrice: number
     .filter((tier) => tier.quantity > 0 && tier.unitPrice > 0);
 }
 
-function buildBudgetLines(analyses: ProductAnalysis[], reviewPeriodDays: number) {
-  return analyses
-    .filter((analysis) => analysis.suggestedQty > 0)
-    .map((analysis) => ({
-      sku: analysis.sku,
-      productId: analysis.productId,
-      name: analysis.name,
-      risk: analysis.risk,
-      demand: analysis.velocity,
-      horizonDays: analysis.leadTimeLearnedDays + reviewPeriodDays,
-      unitCost: analysis.unitCost,
-      unitMargin: Math.max(0, analysis.unitPrice - analysis.unitCost),
-      minQty: Math.min(
-        analysis.suggestedQty,
-        Math.max(1, Math.ceil(analysis.reorderPoint - analysis.stockPosition)),
-      ),
-      fullQty: analysis.suggestedQty,
-    }));
-}

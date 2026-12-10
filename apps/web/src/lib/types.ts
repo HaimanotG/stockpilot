@@ -69,8 +69,34 @@ export interface ActivityItem {
   runStatus: string | null;
 }
 
+export interface RoiTarget {
+  key: string;
+  label: string;
+  target: string;
+  actual: string;
+  met: boolean;
+}
+
+export interface RoiReport {
+  days: number;
+  skus: number;
+  demandUnits: number;
+  engine: { fillRate: number; unitsSold: number; stockoutDays: number; inventoryValue: number; orders: number };
+  baseline: { fillRate: number; unitsSold: number; stockoutDays: number; inventoryValue: number };
+  aClass: { fillRate: number; engineSold: number; demanded: number };
+  capitalFreed: number;
+  revenueProtected: number;
+  inventoryReduction: number;
+  stockoutReduction: number;
+  targets: RoiTarget[];
+  meetsTargets: boolean;
+  assumptions: Array<{ label: string; value: string }>;
+  generatedAt: string;
+}
+
 export interface DashboardData {
   summary: PortfolioSummary;
+  roi: RoiReport;
   trend: TrendPoint[];
   risk: AnalysisCard[];
   recommendations: AnalysisCard[];

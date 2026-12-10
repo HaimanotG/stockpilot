@@ -3,6 +3,7 @@ import { addDays, type RiskLevel } from '@stockpilot/core';
 import { AnalysisService, toAnalysisCard } from '../analysis/analysis.service';
 import { todayKey } from '../common/dates';
 import { PrismaService } from '../prisma/prisma.service';
+import { computeRoi } from './roi';
 
 const OPEN_PO_STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'CONFIRMED', 'PARTIALLY_RECEIVED'];
 const RISK_ORDER: Record<RiskLevel, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
@@ -17,6 +18,7 @@ export class DashboardService {
   async getDashboard() {
     const today = todayKey();
     const portfolio = await this.analysis.getPortfolio();
+    const roi = computeRoi(portfolio);
     const { analyses, summary, snapshots } = portfolio;
 
     const trendStart = addDays(today, -29);
@@ -174,6 +176,7 @@ export class DashboardService {
         })),
       },
       lastRun,
+      roi,
       policy: portfolio.policy,
       generatedAt: portfolio.generatedAt,
       today,

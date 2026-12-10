@@ -229,7 +229,12 @@ export class AgentService {
   // Run: full replenishment analysis
   // -------------------------------------------------------------------------
 
-  async executeAnalysis(trigger: Trigger, commandText?: string, user?: { name: string; company: string }) {
+  async executeAnalysis(
+    trigger: Trigger,
+    commandText?: string,
+    user?: { name: string; company: string },
+    budget?: number,
+  ) {
     const today = todayKey();
     const run = await this.prisma.agentRun.create({
       data: {
@@ -247,7 +252,7 @@ export class AgentService {
         runId: run.id,
         goal,
         registry: this.tools.registry(),
-        planner: new AnalysisPlanner(),
+        planner: new AnalysisPlanner({ budget }),
         policy: createPolicy(),
         level: 2,
         onStep: (step) => this.recordStep(run.id, step),
@@ -383,6 +388,7 @@ export class AgentService {
             return;
           }
           if (run.status !== 'RUNNING' && events.length === 0) {
+            subscriber.next({ type: 'done', data: { status: run.status } });
             subscriber.complete();
             stopped = true;
           }

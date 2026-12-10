@@ -10,12 +10,41 @@ import type { AgentStep, Planner, PlannerDecision, PlannerRequest } from '@stock
  * remains the fallback and the evaluation baseline.
  */
 
-const SCRIPT: Array<{ tool: string; args: Record<string, unknown> }> = [
-  { tool: 'get_portfolio_summary', args: {} },
-  { tool: 'draft_purchase_orders', args: {} },
-  { tool: 'get_open_orders', args: {} },
-  { tool: 'find_anomalies', args: { limit: 5 } },
-];
+interface ScriptStep {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+interface AnalysisPlannerOptions {
+  /** Cash limit from a what-if; passed to the draft tool. */
+  budget?: number;
+}
+
+export class AnalysisPlanner implements Planner {
+  private index = 0;
+  private readonly steps: ScriptStep[];
+
+  constructor(options: AnalysisPlannerOptions = {}) {
+    this.steps = [
+      { tool: 'get_portfolio_summary', args: {} },
+      {
+        tool: 'draft_purchase_orders',
+        args: options.budget === undefined ? {} : { budget: options.budget },
+      },
+      { tool: 'get_open_orders', args: {} },
+      { tool: 'find_anomalies', args: { limit: 5 } },
+    ];
+  }
+
+  async next(request: PlannerRequest): Promise<PlannerDecision> {
+    if (this.index < this.steps.length) {
+      const step = this.steps[this.index];
+      this.index += 1;
+      return { kind: 'call', call: { tool: step.tool, args: step.args } };
+    }
+    return { kind: 'final', text: composeBrief(request.history) };
+  }
+}
 
 interface SummaryResult {
   critical: number;
@@ -42,19 +71,6 @@ interface AnomaliesResult {
   flagCount: number;
 }
 
-export class AnalysisPlanner implements Planner {
-  private index = 0;
-
-  async next(request: PlannerRequest): Promise<PlannerDecision> {
-    if (this.index < SCRIPT.length) {
-      const step = SCRIPT[this.index];
-      this.index += 1;
-      return { kind: 'call', call: { tool: step.tool, args: step.args } };
-    }
-    return { kind: 'final', text: composeBrief(request.history) };
-  }
-}
-
 export function composeBrief(history: AgentStep[]): string {
   const summary = resultOf<SummaryResult>(history, 'get_portfolio_summary');
   const draft = resultOf<DraftResult>(history, 'draft_purchase_orders');
@@ -74,7 +90,7 @@ export function composeBrief(history: AgentStep[]): string {
         `Drafted ${draft.poCount} purchase orders for ${draft.supplierCount} suppliers, ${draft.units} units, value ${draft.totalValue}.`,
       );
     } else {
-      parts.push('No purchase orders are needed today.');
+      parts.push('No purchase orders are needed within this budget.');
     }
   }
 

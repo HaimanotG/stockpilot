@@ -5,9 +5,9 @@ Keep it short. It is context, not documentation.
 
 **Baseline:** v1.0 is fully implemented and verified — `./scripts/verify.sh fast` passes.
 **Git:** baseline `cdda102`, Phase 0 brief `43db35e`, Phase 0 code `d7417bf`, Phase 1 `3c83007`,
-Phase 2 `f69cfc3`; Phase 3 ships with this file (latest commit in `git log`).
-**Current phase:** Phase 3 complete (tools + trace + approvals + scheduler). Next: Session 4
-(demo surface) — brief at `docs/phases/P4-demo.md`.
+Phase 2 `f69cfc3`, Phase 3 `0aa2173`; Phase 4 ships with this file (latest commit in `git log`).
+**Current phase:** Phase 4 complete (ROI, budget what-if, live trace). Next: Session 5a
+(inbound triage) — brief at `docs/phases/P5a-inbound.md`.
 
 ---
 
@@ -19,7 +19,7 @@ Phase 2 `f69cfc3`; Phase 3 ships with this file (latest commit in `git log`).
 | 1 | Engine v2 — censored demand, learned leads, z safety stock | 🟢 green | `verify.sh full` |
 | 2 | Agent runtime — registry, loop, verifier, policy | 🟢 green | `verify.sh full` |
 | 3 | Tools + trace + approvals + scheduler wiring | 🟢 green | AC-4, AC-6, AC-7 |
-| 4 | Demo surface — ROI, live trace, approvals, budget | ⬜ not started | AC-3, AC-5 |
+| 4 | Demo surface — ROI, live trace, approvals, budget | 🟢 green | AC-3, AC-5 |
 | 5a | Inbound triage | ⬜ not started | AC-8, AC-10, AC-11 |
 | 5b | Receiving + three-way match + exceptions | ⬜ not started | AC-12 |
 | 6 | Telegram + autonomy ladder | ⬜ not started | AC-9, AC-15, AC-19 |
@@ -55,6 +55,17 @@ Phase 3 freezes the tool registry and the `AgentStep` shape (it maps 1:1 to `Age
   `args/resultHash/latencyMs/tokens` copied. `draft_purchase_orders.approvalId` is what flips the run
   to `WAITING_APPROVAL`.
 
+Phase 4 freezes the value surface.
+
+- **`apps/api/src/analysis/budget.ts`** — `budgetCandidates()` is the single source of planner lines
+  for both the budget endpoint and `draft_purchase_orders`; adding a field here changes AC-5 output.
+- **ROI is replay, not a table** — `computeRoi()` derives every figure from the cached portfolio;
+  no ROI column, no stored report. `RoiReport` is the API/web contract (`apps/web/src/lib/types.ts`).
+- **ROI aggregate rule** — sum units and SKU-days first, divide at the end. Never average
+  per-SKU percentages (a small SKU must not weigh as much as an A-class one).
+- **SSE framing** — a finished run ends with `event: done`; the browser must not reconnect to a
+  terminal run.
+
 ---
 
 ## Decisions taken
@@ -83,6 +94,10 @@ Phase 3 freezes the tool registry and the `AgentStep` shape (it maps 1:1 to `Age
 | 2026-12-09 | The daily run uses a deterministic `AnalysisPlanner`, not Gemini | Reproducible trace, no rate limits, and the brief is composed only from tool results so grounding always passes; the live planner can replace it behind the same interface |
 | 2026-12-09 | A second analysis on the same day reuses today's pending batch when units and value match; otherwise the old batch is superseded (DRAFT POs/emails cancelled, approval `SUPERSEDED`) | Prevents duplicate supplier orders and prevents the owner approving a batch the latest portfolio no longer supports |
 | 2026-12-09 | Tool registry starts at **27** names (not 26) because `confirm_receipt` is the SRS-mandated X addition; `threeWayMatch` stays a core helper, not a model tool | Matches SRS §5.3 exactly; receiving/matching are service flows (Phase 5b), not planner actions |
+| 2026-12-09 | SRS §16 q1 answered: the deadline counts from SRS approval; the §4 tier order stands (P0 complete and demonstrable first) | Reviewer delegated; this is the only reading consistent with "P0 complete and demonstrable" in §4 |
+| 2026-12-09 | SRS §16 q2 answered: the supplier **simulator** is the demo supplier; a real Gmail mailbox is optional, not required | Keeps the recorded demo offline and reproducible; a real mailbox would add credentials and flakiness for no acceptance gain |
+| 2026-12-09 | Budget drafts take PO lines **risk-first until the cash runs out**, not "every SKU the optimiser funded" | The optimiser prices an option, a PO line is pack-rounded and can be larger; line-level admission is the only way AC-5's cap holds |
+| 2026-12-09 | ROI compares revenue at **unit price** for the extra units sold (not margin) | The SRS says "revenue protected"; margin is already reflected in capital freed. Label the number as revenue |
 
 ---
 
@@ -108,11 +123,10 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
   names and schemas are final, Phase 5a/6 fills them.
 - `find_transfer_options` reports the single-store demo constraint.
 - `threeWayMatch` is core + fixture-tested, but no route/model tool uses it yet (Phase 5b).
-- The demo console is still the v1.0 UI; live trace, ROI and budget views are Phase 4.
 - The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
   the same grounding/verifier path.
-- Two SRS §16 reviewer questions remain open: deadline/tier acceptance, and simulator vs real
-  supplier mailbox for the demo.
+- `GET /api/dashboard` replays 90 days × ~500 SKUs on the request that builds the portfolio; it is
+  ~20 ms warm because the portfolio is cached. If the cache is ever removed, move the replay behind it.
 - `scripts/gen-fixtures.cjs` generates `packages/core/test/fixtures/portfolio.json` deterministically.
   Existing series must not change when it is re-run.
 
@@ -160,8 +174,25 @@ price-break net benefit with cover/budget gates, robust-z anomaly flags, seven-t
 
 ---
 
+## Value surface facts (Phase 4)
+
+| Contract | Value |
+| --- | --- |
+| ROI endpoint | `roi` inside `GET /api/dashboard`; `GET /api/dashboard/roi.csv` downloads metric/target/assumption rows |
+| Seeded ROI | fill 99.85% vs 97.59% · stockout-days 19 vs 1,465 · inventory −21.5% ($378k → $296k) · capital freed **$81,156.38** · revenue protected **$127,326** · 4/4 targets met |
+| A-class fill | 99.90% (target ≥ 98%) |
+| Budget endpoint | `GET /api/analysis/budget?budget=N` → funded {count,units,value,critical}, unfunded counts, every unfunded critical SKU with cheapest option |
+| Budget smoke | budget 50,000 → 57 lines, 9,204 units, **$49,297.53**, 16 critical unfunded; run drafts 6 POs at **$49,899.58** (cap holds) |
+| What-if → drafts | `POST /api/agent/analyze { budget }` passes the cap into `draft_purchase_orders`; run ends `WAITING_APPROVAL` |
+| Live trace | `LiveTrace` tails `/api/agent/runs/:id/stream?after=N`; `event: done` closes the `EventSource` |
+
+Dashboard components: `apps/web/src/components/{roi-card,budget-planner,live-trace}.tsx`.
+
+---
+
 ## Next session's first action
 
-Write `docs/phases/P4-demo.md`. Turn the console into the demo surface: ROI headline, live trace
-streamed from `/api/agent/runs/:id/stream`, approval decision panel with the supersede state, and
-the budget/what-if view. Gate: `./scripts/verify.sh full` + AC-3 and AC-5.
+Write `docs/phases/P5a-inbound.md`. Inbound triage (FR-29…FR-36): supplier email → inbound message
+→ parsed lines → approval or auto-apply per the autonomy ladder, using `get_inbox`/`read_message`/
+`extract_order_lines`/`apply_message` behind the existing approval data. Gate:
+`./scripts/verify.sh full` + AC-8, AC-10, AC-11.
