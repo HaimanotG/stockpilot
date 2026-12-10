@@ -1,4 +1,4 @@
-import { Body, Controller, ForbiddenException, Get, Headers, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Headers, Post, Put } from '@nestjs/common';
 import { z } from 'zod';
 import { Public } from '../common/public.decorator';
 import { parseOrThrow } from '../common/zod';
@@ -12,6 +12,14 @@ const alertSchema = z.object({
 const inboundSchema = z.object({ text: z.string().min(1).max(1000) });
 const photoSchema = z.object({ caption: z.string().max(200).optional() });
 
+/** A numeric chat id (negative for groups/channels) or a public @channel name. */
+const chatSchema = z.object({
+  chatId: z
+    .string()
+    .trim()
+    .regex(/^(-?\d{3,20}|@[A-Za-z][A-Za-z0-9_]{4,31})$/, 'Expected a Telegram chat id or @channel name'),
+});
+
 @Controller('telegram')
 export class TelegramController {
   constructor(private readonly telegram: TelegramService) {}
@@ -19,6 +27,22 @@ export class TelegramController {
   @Get('status')
   status() {
     return this.telegram.status();
+  }
+
+  @Get('chats')
+  chats() {
+    return this.telegram.chats();
+  }
+
+  @Put('chat')
+  setChat(@Body() body: unknown) {
+    const { chatId } = parseOrThrow(chatSchema, body, 'telegram chat');
+    return this.telegram.setChat(chatId);
+  }
+
+  @Delete('chat')
+  clearChat() {
+    return this.telegram.clearChat();
   }
 
   @Post('brief')

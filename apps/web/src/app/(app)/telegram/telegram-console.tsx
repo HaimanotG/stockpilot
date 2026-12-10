@@ -16,11 +16,37 @@ interface ThreadMessage {
 
 interface Status {
   configured: boolean;
+  tokenSet: boolean;
   mode: 'real' | 'demo';
   chatId: string;
+  chatSource: 'console' | 'env' | 'demo';
   pendingApprovals: number;
   messages: { inbound: number; outbound: number };
+  polling: {
+    enabled: boolean;
+    active: boolean;
+    state: 'off' | 'polling' | 'webhook' | 'error';
+    lastError?: string;
+    lastUpdateAt?: string;
+  };
   thread: ThreadMessage[];
+}
+
+interface ChatOption {
+  id: string;
+  label: string;
+  type: string;
+  source: 'selected' | 'history' | 'updates';
+  messages: number;
+  current: boolean;
+}
+
+interface ChatsResponse {
+  current: string;
+  source: 'console' | 'env' | 'demo';
+  webhook: string | null;
+  warnings: string[];
+  items: ChatOption[];
 }
 
 interface PendingApproval {
@@ -31,6 +57,8 @@ interface PendingApproval {
 export function TelegramConsole({ supplierName }: { supplierName: string }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [pending, setPending] = useState<PendingApproval[]>([]);
+  const [chats, setChats] = useState<ChatsResponse | null>(null);
+  const [chatDraft, setChatDraft] = useState('');
   const [text, setText] = useState('/status');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,9 +74,19 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
     setPending(approvals.items.slice(0, 3));
   }, []);
 
+  const loadChats = useCallback(async () => {
+    const next = await apiClient.get<ChatsResponse>('/telegram/chats').catch(() => null);
+    if (!next) return;
+    setChats(next);
+    setChatDraft((current) =>
+      current && next.items.some((item) => item.id === current) ? current : next.current,
+    );
+  }, []);
+
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    void loadChats();
+  }, [refresh, loadChats]);
 
   async function call(path: string, body?: unknown) {
     setBusy(true);
@@ -76,6 +114,34 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
     }
   }
 
+  async function saveChat() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.put('/telegram/chat', { chatId: chatDraft });
+      await refresh();
+      await loadChats();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The chat could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetChat() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiClient.delete('/telegram/chat');
+      await refresh();
+      await loadChats();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The chat could not be reset.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const latest = pending[0];
 
   return (
@@ -85,7 +151,11 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
           <div>
             <div className="label">Telegram thread</div>
             <div className="mt-1 text-sm font-medium text-paper">
-              {status?.configured ? 'Live bot' : 'Demo bot — messages are recorded'}
+              {status?.configured
+                ? 'Live bot'
+                : status?.tokenSet
+                  ? 'Bot token set — pick a chat'
+                  : 'Demo bot — messages are recorded'}
             </div>
           </div>
           <span
@@ -139,7 +209,7 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
                   void sendCommand(text);
                 }
               }}
-              placeholder="/status, /approvals, /approve <id>, /reject <id>"
+              placeholder="Ask “why is SKU-102 critical?” or /status, /approve <id>"
               className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-paper outline-none placeholder:text-faint"
             />
             <button
@@ -221,16 +291,74 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
         </div>
 
         <div className="card p-4">
-          <div className="label">Config</div>
-          <div className="mt-2 space-y-1.5 text-[10px]">
-            <Row label="Bot token" value={status?.configured ? 'set' : 'not set'} />
+          <div className="flex items-center justify-between">
+            <div className="label">Config</div>
+            <button
+              onClick={() => void loadChats()}
+              className="flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.08em] text-faint transition-colors hover:text-muted"
+            >
+              <Icon name="refresh" className="h-2.5 w-2.5" /> rescan
+            </button>
+          </div>
+
+          <div className="mt-3">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="text-[10px] text-faint">Delivery chat</span>
+              <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-faint">
+                {status?.chatSource ?? 'demo'}
+              </span>
+            </div>
+            <select
+              value={chatDraft}
+              onChange={(event) => setChatDraft(event.target.value)}
+              className="input w-full text-[11px]"
+            >
+              {(chats?.items.length ?? 0) === 0 && (
+                <option value={status?.chatId ?? 'demo-owner'}>{status?.chatId ?? 'demo-owner'}</option>
+              )}
+              {chats?.items.map((chat) => (
+                <option key={chat.id} value={chat.id}>
+                  {chat.label === chat.id ? chat.id : `${chat.label} · ${chat.id}`}
+                  {chat.type !== 'unknown' ? ` · ${chat.type}` : ''}
+                  {chat.messages > 0 ? ` · ${chat.messages} msg` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="mt-2 flex gap-1.5">
+              <button
+                onClick={() => void saveChat()}
+                disabled={busy || !chatDraft || chatDraft === status?.chatId}
+                className="btn btn-primary h-7 flex-1 text-[10px]"
+              >
+                Use this chat
+              </button>
+              <button
+                onClick={() => void resetChat()}
+                disabled={busy || status?.chatSource !== 'console'}
+                className="btn h-7 text-[10px]"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-1.5 border-t border-line-soft pt-3 text-[10px]">
+            <Row label="Bot token" value={status?.tokenSet ? 'set' : 'not set'} />
             <Row label="Chat" value={status?.chatId ?? 'demo-owner'} />
+            <Row label="Updates" value={updatesLabel(status?.polling.state)} />
             <Row label="Inbound" value={String(status?.messages.inbound ?? 0)} />
             <Row label="Outbound" value={String(status?.messages.outbound ?? 0)} />
           </div>
+
+          {chats?.warnings.map((warning) => (
+            <p key={warning} className="mt-2 text-[10px] leading-relaxed text-high">
+              {warning}
+            </p>
+          ))}
           <p className="mt-3 text-[10px] leading-relaxed text-faint">
-            Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for live delivery, then point the bot
-            webhook at `/api/telegram/webhook`. Without a token the same handlers run in demo mode.
+            Message the bot once, then press rescan and pick that chat. Only this chat may run
+            {' '}<span className="font-mono">/approve</span>; other chats are recorded but ignored.
+            {' '}`TELEGRAM_CHAT_ID` stays the fallback, and Reset returns to it.
           </p>
         </div>
       </div>
@@ -245,4 +373,11 @@ function Row({ label, value }: { label: string; value: string }) {
       <span className="font-mono text-paper">{value}</span>
     </div>
   );
+}
+
+function updatesLabel(state?: 'off' | 'polling' | 'webhook' | 'error'): string {
+  if (state === 'polling') return 'long-poll';
+  if (state === 'webhook') return 'webhook';
+  if (state === 'error') return 'retrying';
+  return 'off';
 }
