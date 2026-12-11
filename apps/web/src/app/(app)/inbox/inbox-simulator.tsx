@@ -63,6 +63,7 @@ export function InboxSimulator() {
   const [notice, setNotice] = useState<string | null>(null);
   const [email, setEmail] = useState({ from: '', subject: '', body: '' });
   const [ingesting, setIngesting] = useState(false);
+  const [polling, setPolling] = useState(false);
 
   const refresh = useCallback(async () => {
     const rows = await apiClient.get<MessageRow[]>('/agent/inbox?status=ALL').catch(() => []);
@@ -86,6 +87,27 @@ export function InboxSimulator() {
       setError(caught instanceof ApiError ? caught.message : 'The simulator could not generate a reply.');
     } finally {
       setPending(false);
+    }
+  }
+
+  async function pollGmail() {
+    setPolling(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await apiClient.post<{
+        mode: string;
+        scanned: number;
+        ingested: number;
+        duplicates: number;
+        message: string;
+      }>('/agent/inbox/poll', {});
+      setNotice(result.message);
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'The mailbox could not be read.');
+    } finally {
+      setPolling(false);
     }
   }
 
@@ -165,9 +187,19 @@ export function InboxSimulator() {
               update or queue it for approval.
             </p>
           </div>
-          <span className="rounded-full border border-line-soft bg-white/[0.02] px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-faint">
-            {messages.length} persisted
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void pollGmail()}
+              disabled={polling}
+              className="btn h-7 text-[10px]"
+              title="Read unread supplier mail from the connected Gmail mailbox"
+            >
+              {polling ? 'Checking…' : 'Check Gmail now'}
+            </button>
+            <span className="rounded-full border border-line-soft bg-white/[0.02] px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-faint">
+              {messages.length} persisted
+            </span>
+          </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-1.5">
           {PERSONAS.map((option) => (

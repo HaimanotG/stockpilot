@@ -16,6 +16,7 @@ import { CurrentUser, type AuthUser } from '../common/current-user.decorator';
 import { Public } from '../common/public.decorator';
 import { parseOrThrow } from '../common/zod';
 import { AgentService } from './agent.service';
+import { GmailInboxService } from './gmail-inbox.service';
 import { InboxSimulatorService } from './inbox-simulator.service';
 
 const commandSchema = z.object({
@@ -58,6 +59,7 @@ export class AgentController {
   constructor(
     private readonly agent: AgentService,
     private readonly inbox: InboxSimulatorService,
+    private readonly gmail: GmailInboxService,
   ) {}
 
   @Post('commands')
@@ -76,6 +78,12 @@ export class AgentController {
   simulateInbox(@Body() body: unknown) {
     const { persona } = parseOrThrow(simulateSchema, body, 'inbound simulation');
     return this.inbox.simulate(persona);
+  }
+
+  /** Read the real Gmail mailbox now; the scheduler runs the same poll. */
+  @Post('inbox/poll')
+  pollInbox() {
+    return this.gmail.poll();
   }
 
   /**
