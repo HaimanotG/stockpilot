@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient, ApiError } from '@/lib/api';
 import { Icon } from '@/components/icons';
+import { TelegramText } from '@/components/telegram-text';
 import { cn } from '@/components/ui';
 
 interface ThreadMessage {
@@ -62,6 +63,8 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
   const [text, setText] = useState('/status');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const lastMessageId = status?.thread[status.thread.length - 1]?.id;
 
   const refresh = useCallback(async () => {
     const [next, approvals] = await Promise.all([
@@ -87,6 +90,14 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
     void refresh();
     void loadChats();
   }, [refresh, loadChats]);
+
+  // Keep the newest message in view inside the thread pane, not by scrolling
+  // the whole page.
+  useEffect(() => {
+    const node = threadRef.current;
+    if (!node) return;
+    node.scrollTop = node.scrollHeight;
+  }, [lastMessageId]);
 
   async function call(path: string, body?: unknown) {
     setBusy(true);
@@ -145,8 +156,8 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
   const latest = pending[0];
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
-      <div className="card flex min-h-[540px] flex-col overflow-hidden">
+    <div className="grid items-start gap-4 xl:grid-cols-[1fr_340px]">
+      <div className="card flex h-[calc(100vh-14rem)] min-h-[480px] flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-line-soft px-5 py-4">
           <div>
             <div className="label">Telegram thread</div>
@@ -170,7 +181,10 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
           </span>
         </div>
 
-        <div className="flex-1 space-y-3 overflow-y-auto bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.05),transparent_60%)] px-5 py-5">
+        <div
+          ref={threadRef}
+          className="flex-1 space-y-3 overflow-y-auto overscroll-contain bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.05),transparent_60%)] px-5 py-5"
+        >
           {(status?.thread.length ?? 0) === 0 && (
             <div className="rounded-xl border border-line-soft bg-white/[0.015] px-4 py-4 text-[11px] text-muted">
               Send the daily brief or run a command. Every message the bot would send is stored here.
@@ -192,7 +206,11 @@ export function TelegramConsole({ supplierName }: { supplierName: string }) {
                 <div className="mb-1 font-mono text-[8px] uppercase tracking-[0.1em] text-faint">
                   {message.direction === 'IN' ? 'owner' : 'bot'} · {message.kind.toLowerCase().replace('_', ' ')}
                 </div>
-                {message.text}
+                {message.direction === 'OUT' ? (
+                  <TelegramText text={message.text} />
+                ) : (
+                  message.text
+                )}
               </div>
             </div>
           ))}

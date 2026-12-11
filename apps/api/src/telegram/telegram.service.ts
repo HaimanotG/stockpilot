@@ -202,11 +202,13 @@ export class TelegramService implements OnModuleInit, OnModuleDestroy {
   }
 
   async thread() {
+    // Newest 60, returned oldest-first for display. Taking the *first* 60
+    // would freeze the console once the conversation outgrew the window.
     const rows = await this.prisma.telegramMessage.findMany({
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       take: 60,
     });
-    return rows.map((row) => ({
+    return rows.reverse().map((row) => ({
       id: row.id,
       direction: row.direction,
       chatId: row.chatId,
