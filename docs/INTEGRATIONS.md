@@ -11,7 +11,7 @@ live services with environment variables only.
 
 | Service | Real adapter | Demo adapter | Selected by |
 | --- | --- | --- | --- |
-| Google Sheets | Reads a live spreadsheet | Reads seeded Postgres rows | `GOOGLE_MODE=real` + `GOOGLE_SHEET_ID` |
+| Google Sheets | Reads and rewrites a live spreadsheet | Reads seeded Postgres rows | `GOOGLE_MODE=real` + `GOOGLE_SHEET_ID` |
 | Gmail | Sends via Gmail API | Records in Postgres, fake id | `GOOGLE_MODE=real` + OAuth |
 | Google Calendar | Creates events | Stores follow-up rows | `GOOGLE_MODE=real` + OAuth |
 | Gemini | Live API | Rule-based templates | `GEMINI_API_KEY` set |
@@ -33,7 +33,7 @@ The assignment requires **two free third-party APIs**; this build uses **four**
 You need one OAuth client (type: **Web application**) with these scopes:
 
 ```
-https://www.googleapis.com/auth/spreadsheets.readonly
+https://www.googleapis.com/auth/spreadsheets
 https://www.googleapis.com/auth/gmail.send
 https://www.googleapis.com/auth/gmail.readonly
 https://www.googleapis.com/auth/calendar.events
@@ -113,7 +113,7 @@ Restart the API. `/settings` should now show Sheets, Gmail and Calendar as
 The real adapter reads two ranges. The header row is normalised to lowercase
 alphanumeric keys, so `Lead Time Days` → `leadtimedays`.
 
-### 3.1 Inventory sheet (`Inventory!A1:J501` by default)
+### 3.1 Inventory sheet (`Inventory!A1:N501` by default)
 
 | Header (any casing/spacing) | Type | Example | Required |
 | --- | --- | --- | --- |
@@ -143,14 +143,14 @@ alphanumeric keys, so `Lead Time Days` → `leadtimedays`.
 
 Rows missing `sku` or `date` are ignored. Numbers tolerate `$` and `,`.
 
-### 3.3 Sync
+### 3.3 Import (sheet → app)
 
 ```bash
 curl -X POST http://localhost:4000/api/integrations/sheets/sync \
   -H "cookie: sp_token=<jwt>"
 ```
 
-or click **Sync now** in `/settings`. Sync:
+or click **Sync now** in `/settings`. The import:
 
 1. Reads inventory and sales.
 2. Upserts suppliers and products by code/SKU.
@@ -160,6 +160,45 @@ or click **Sync now** in `/settings`. Sync:
 
 In demo mode the same interface reads the seeded Postgres tables, so the sync
 endpoint is always exercisable and always reports a row count.
+
+### 3.4 Export (app → sheet)
+
+The export writes the current database back to the spreadsheet. It is the
+reverse of the import and uses the same header contract, so a round trip is
+lossless for the columns above.
+
+```bash
+curl -X POST http://localhost:4000/api/integrations/sheets/export \
+  -H "cookie: sp_token=<jwt>"
+```
+
+or click **Export to sheet** in `/settings`. The export is also available as a
+token-guarded scheduler target, `POST /api/scheduler/sheets-export`, and as an
+opt-in in-process cron.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GOOGLE_SHEET_EXPORT_INVENTORY_RANGE` | value of `GOOGLE_SHEET_INVENTORY_RANGE` | Inventory tab written by an export |
+| `GOOGLE_SHEET_EXPORT_SALES_RANGE` | value of `GOOGLE_SHEET_SALES_RANGE` | Sales tab written by an export |
+| `SHEETS_EXPORT_ENABLED` | `false` | In-process export cron |
+| `SHEETS_EXPORT_CRON` | `30 7 * * *` | Export cadence when enabled |
+
+Behaviour:
+
+1. Creates the target tab when missing and grows the grid to fit the snapshot.
+2. Clears the configured export range, so removed products/sales do not linger.
+3. Writes the header and then chunks of 1,000 rows, keeping each call inside the
+   Sheets request limit.
+4. Aggregates sales per SKU per day, matching the import contract.
+5. Records the export time, shown as **last export** on `/settings`.
+
+> An export **overwrites** the target range. Point the export ranges at
+> `InventoryExport!A1:N5001` / `SalesExport!A1:E20001` if the source spreadsheet
+> must keep its hand-edited values.
+
+> Writing needs the full `spreadsheets` scope. Tokens minted before this change
+> were read-only: click **Connect Google** again (or re-run
+> `pnpm --filter @stockpilot/api google:auth`) and approve the new scope.
 
 ---
 
@@ -202,7 +241,7 @@ A chase approval schedules a second follow-up 48 hours out.
 ### 6.1 Setup
 
 1. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
-2. Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (default `gemini-2.5-flash`).
+2. Set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
 3. Restart the API.
 
 No key? Everything still works — the app runs in **template mode**, where the same

@@ -9,7 +9,7 @@ deliveries, reports to the owner, and can approve or send inside an explicit aut
 policy. It runs on a schedule, on an inbound email, on a Telegram command, or from the
 console.
 
-Built on NestJS 11, Next.js 15, PostgreSQL 16, Prisma 6 and a pure TypeScript engine.
+Built on NestJS 11, Next.js 15, PostgreSQL 16, Prisma 7 and a pure TypeScript engine.
 
 ## The one design rule
 
@@ -26,9 +26,10 @@ a number, date, SKU or PO that is not present in a successful tool result.
 | Area | Real | Simulated / adapter |
 | --- | --- | --- |
 | Demand, forecast, safety stock, reorder point, budget, backtest | Pure engine, unit-tested | — |
-| Agent runtime, tool registry, policy ladder, verifier, eval | Real, 116 agent tests + 59 eval cases | Gemini planner is deterministic by default |
+| Agent runtime, tool registry, policy ladder, verifier, eval | Real, 116 agent tests + 59 eval cases | Deterministic planners when no Gemini key |
+| Agent planning | Gemini function calling (analysis + copilot) with budgets, verifier and policy; deterministic fallback if the model fails | Gemini key required for live planning |
 | Supplier emails | Drafted, approved, recorded, provider adapter | Local outbox unless SMTP is configured |
-| Supplier replies | Classifier, decision table, persistence, apply/undo | Inbound traffic comes from the simulator or the webhook |
+| Supplier replies | Classifier, decision table, persistence, apply/undo | Simulator/webhook unless Gmail OAuth is configured |
 | Delivery documents | Extraction contract, confidence, SKU confirmation, three-way match | Template documents unless a Gemini key and image are supplied |
 | Telegram | Commands, approvals, brief, alerts, atomic claim | Demo mode records messages unless a bot token is set |
 | Google Sheets / Calendar | Adapters and sync contract | Demo adapters unless OAuth is configured |
@@ -65,16 +66,16 @@ and `docs/phases/`.
 
 - One store, one owner role. Multi-store transfer is reported, not executed.
 - Money is `Float` for demo simplicity.
-- A real Gmail mailbox poller is not wired; the webhook accepts Gmail-shaped payloads and
-  deduplicates them.
-- The live Gemini planner is optional; the deterministic planner is the default path and
-  must keep the same verifier.
+- The Gmail poller and the live planner need credentials; without them the webhook,
+  the simulator and the deterministic planners keep every flow working.
+- Document ingestion is live through the vision path, but the console has no multipart
+  upload yet; Telegram photos are filed, not extracted.
 - No payment execution, supplier creation, term changes or deletes — hard-blocked at every
   autonomy level.
 
 ## What I would build next
 
-1. A scheduled Gmail mailbox poller and a real document-upload (multipart) path.
+1. Multipart document upload plus Telegram photo download into the existing vision extractor.
 2. Multi-store transfers with the same match and approval discipline.
 3. Per-tenant policy and RBAC.
 4. A weekly backtest job that stores the ROI series and diffs it against the previous week.

@@ -51,9 +51,9 @@ The v1.2 surfaces on top of the v1.0 loop:
 | Layer | Choice |
 | --- | --- |
 | Frontend | Next.js 15 (App Router), React 19, Tailwind CSS 4 |
-| Backend | NestJS 11, Prisma 6 |
+| Backend | NestJS 11, Prisma 7 |
 | Database | PostgreSQL 16 (Docker) |
-| LLM | Google Gemini (`gemini-2.5-flash`) |
+| LLM | Google Gemini (`gemini-3.5-flash-lite`, configurable) |
 | Integrations | Google Sheets, Gmail, Google Calendar |
 | Scheduling | Cloud Scheduler HTTP target + in-process cron mirror |
 | Language | TypeScript 5.9, Zod 4 |
@@ -121,8 +121,10 @@ The seed is deterministic (seeded PRNG), so every demo tells the same story:
 - **8 purchase orders**, including two deliberately late deliveries
 - Historical agent runs, a yesterday report, settings and integration rows
 
-Expected starting point: roughly **33 critical / 28 high / 35 medium** SKUs and
-about **$50k** of required replenishment capital.
+Expected starting point: roughly **60 critical / 70 high** SKUs and over **$140k** of
+required replenishment capital. The seed is anchored to the current date, so the exact
+counts drift day to day — read them from the dashboard or `GET /api/agent/status` after
+seeding, and use those numbers in any demo.
 
 ---
 
@@ -204,7 +206,9 @@ The command box on `/agent` accepts things like:
 - “Explain BEV-0042”
 - “Write today’s report”
 
-A deterministic keyword router handles the same intents when Gemini is unavailable.
+With a Gemini key the model chooses the tools and writes the prose; without one, a
+deterministic keyword router and planner handle the same intents. Both paths share the
+same verifier, policy ladder and budgets.
 
 ---
 
@@ -226,8 +230,9 @@ Everything is environment-driven. Copy `.env.example` to `.env`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | empty | Empty → template mode |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Model id |
+| `GEMINI_API_KEY` | empty | Empty → template mode and the deterministic planners |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model id |
+| `AGENT_PLANNER` | `auto` | `auto` / `gemini` / `deterministic` |
 
 ### Google
 
@@ -236,6 +241,7 @@ Everything is environment-driven. Copy `.env.example` to `.env`.
 | `GOOGLE_MODE` | `auto` / `real` / `demo` |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` | OAuth |
 | `GOOGLE_SHEET_ID`, `GOOGLE_SHEET_INVENTORY_RANGE`, `GOOGLE_SHEET_SALES_RANGE` | Sheet source |
+| `GOOGLE_SHEET_EXPORT_INVENTORY_RANGE`, `GOOGLE_SHEET_EXPORT_SALES_RANGE` | Sheet export targets (default to the import ranges) |
 | `GOOGLE_CALENDAR_ID` | Calendar for follow-ups |
 
 ### Scheduler
@@ -247,6 +253,12 @@ Everything is environment-driven. Copy `.env.example` to `.env`.
 | `SCHEDULER_CRON` | `0 7 * * *` | Daily analysis |
 | `SCHEDULER_TIMEZONE` | `Africa/Addis_Ababa` | Cron zone |
 | `SCHEDULER_TOKEN` | `dev-scheduler-token` | `x-scheduler-token` |
+| `INBOX_POLL_ENABLED` | `true` | Cron mailbox poll for supplier replies |
+| `INBOX_POLL_CRON` | `*/10 * * * *` | Poll cadence |
+| `GMAIL_POLL_QUERY` | empty | Override the supplier-address search |
+| `GMAIL_POLL_MARK_READ` | `true` | Mark ingested mail read |
+| `SHEETS_EXPORT_ENABLED` | `false` | In-process cron that exports Postgres to Sheets |
+| `SHEETS_EXPORT_CRON` | `30 7 * * *` | Export cadence when enabled |
 
 ### Policy
 
@@ -305,12 +317,16 @@ token-guarded scheduler and the two webhooks requires the `sp_token` cookie.
 | `GET` | `/settings/policy` | Read policy |
 | `PUT` | `/settings/policy` | Update policy |
 | `GET` | `/integrations` | Provider status |
-| `POST` | `/integrations/sheets/sync` | Sync spreadsheet |
+| `POST` | `/integrations/sheets/sync` | Import spreadsheet into Postgres |
+| `POST` | `/integrations/sheets/export` | Export the current database to the spreadsheet |
 | `POST` | `/integrations/test-email` | Send test email |
 | `POST` | `/scheduler/daily-analysis` | Scheduled run (token) |
 | `POST` | `/scheduler/supplier-followup` | Scheduled chase (token) |
+| `POST` | `/scheduler/inbox-poll` | Scheduled Gmail mailbox read (token) |
+| `POST` | `/scheduler/sheets-export` | Scheduled spreadsheet export (token) |
 | `POST` | `/agent/copilot` | Grounded decision copilot |
 | `POST` | `/agent/inbox/simulate` | Generate and persist a supplier reply |
+| `POST` | `/agent/inbox/poll` | Read the connected Gmail mailbox now |
 | `POST` | `/agent/inbox/ingest` | Gmail-shaped webhook (public; optional `x-inbound-secret`) |
 | `GET` | `/agent/inbox` | Persisted inbound queue |
 | `POST` | `/agent/inbox/:id/apply` | Apply the safe part or queue an approval |

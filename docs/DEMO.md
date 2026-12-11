@@ -5,6 +5,11 @@ execute → receive → report, then the inbound, document, autonomy and Telegra
 
 Every number on screen is produced by `packages/core` or `apps/api`; the model never computes one.
 
+> **Sequencing trap:** the level-3 autonomy demo (§7) only passes on a fresh seed
+> **before** you approve the replenishment batch (§4). The daily cap counts every
+> order sent today, so approving the batch first spends it. Either do §7 first,
+> raise the daily cap on `/policy`, or reseed before §7.
+
 ---
 
 ## Before you start
@@ -106,6 +111,9 @@ decision.
 - Use **Load a sample** and **Ingest email** to show the Gmail-shaped webhook
   (`POST /api/agent/inbox/ingest`). Send it twice with the same `messageId` and the second call is
   deduplicated.
+- With Google OAuth connected, **Check Gmail now** reads unread supplier mail from the real mailbox
+  and feeds the same queue; a delay sent from your own address moves the ETA with no simulator
+  button. Without OAuth it answers `mode: "demo"` and changes nothing.
 
 ---
 

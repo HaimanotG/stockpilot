@@ -142,6 +142,12 @@ Phase 4b freezes the intelligence surface.
 | 2026-12-10 | `messageId` is the dedupe key; a replay returns the stored row | Gmail retries; double-ingesting a delay could move a date twice |
 | 2026-12-10 | The documented setup command is `pnpm run setup` | `pnpm setup` is a pnpm built-in and silently does not run the workspace script |
 | 2026-12-10 | A full-capital approval consumes the daily level-3 cap | The cap is real money sent today, not a per-batch rule; the page shows the reason |
+| 2026-12-11 | Gemini function calling is the default planner when a key exists; the deterministic planners stay as the fallback | FR-17/FR-21 ask for a model that chooses tools; a transport or parse failure must not stall the run or change a number |
+| 2026-12-11 | The Gemini planner filters class-X tools from its declarations and strips `$schema`/`additionalProperties` | The loop and policy still own external effects; Gemini rejects the schema keywords Zod emits |
+| 2026-12-11 | A tool that already ran twice is removed from the declaration list, and at 10 calls the planner must answer | Protects the loop's 12-call budget and prevents an evidence loop from ending the run with no brief |
+| 2026-12-11 | In analysis mode, a premature final answer triggers one corrective turn forced to the next required tool | The brief cannot claim a review whose reads/drafts never ran |
+| 2026-12-11 | The Gmail poller feeds `InboxSimulatorService.ingest` with the Gmail message id as `externalId` | Keeps one classifier and one apply path; the read label plus the id make replay safe |
+| 2026-12-11 | One poll runs at a time; cron and the manual button share the promise | A cron tick racing a click would double-ingest before the read flag is set |
 
 ---
 
@@ -165,14 +171,18 @@ Seed fails loudly if the aggregate invariant drifts or fewer than 8 zero-stock d
 ## Known gaps / stubs
 
 - Telegram is fully wired in demo mode; live delivery needs `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID`.
-- The inbound webhook accepts Gmail-shaped payloads and deduplicates by `messageId`; a scheduled
-  Gmail mailbox poller is not wired, so the demo uses the webhook and the simulator.
+- The inbound webhook accepts Gmail-shaped payloads **and** a Gmail poller reads supplier mail every
+  10 minutes (or on demand at `POST /api/agent/inbox/poll`); both need Google OAuth to reach a real
+  mailbox. The simulator stays the offline path.
 - `find_transfer_options` reports the single-store demo constraint.
-- Extraction is live for the template path; Gemini vision needs `GEMINI_API_KEY` and a base64 image.
-  Partial receipts still go through supplier comms rather than a short receipt, by design.
+- Extraction is live for the template path and the Gemini vision path; the console has no multipart
+  upload yet and Telegram photos are filed but not downloaded. Partial receipts still go through
+  supplier comms rather than a short receipt, by design.
 - The autonomy ladder is exposed at `/policy` with a level-3 send and a cancellable hold.
-- The run uses the deterministic `AnalysisPlanner`; a live Gemini planner is optional and must keep
-  the same grounding/verifier path.
+- Runs use the Gemini function-calling planner when `GEMINI_API_KEY` is set (`AGENT_PLANNER=auto`);
+  the deterministic `AnalysisPlanner`/`CopilotPlanner` remain the fallback and keep the same
+  grounding/verifier path. Planner failures hand the remainder of the run to the fallback, and
+  repeated tools are suppressed to protect the 12-call budget.
 - `GET /api/dashboard` replays 90 days × ~500 SKUs on the request that builds the portfolio; it is
   ~20 ms warm because the portfolio is cached. If the cache is ever removed, move the replay behind it.
 - `scripts/gen-fixtures.cjs` generates `packages/core/test/fixtures/portfolio.json` deterministically.
@@ -375,8 +385,31 @@ screens 200, analysis → approval → send → receipt, delay apply, Telegram b
 
 ---
 
+## Live planner + mailbox facts (Phase 9)
+
+| Contract | Value |
+| --- | --- |
+| Planner mode | `AGENT_PLANNER=auto` (Gemini when `GEMINI_API_KEY` is set) · `gemini` · `deterministic` |
+| Tool declarations | Every non-X manifest entry, Zod schema sanitised to the Gemini OpenAPI subset |
+| Loop guard | one tool per turn; a tool is withdrawn after two successful calls; at 10 calls the model must answer |
+| Required review | `get_portfolio_summary → draft_purchase_orders → get_open_orders → find_anomalies`; a premature final text triggers one forced corrective call |
+| Fallback | any HTTP/parse/timeout failure hands the rest of the run to `AnalysisPlanner`/`CopilotPlanner`; the run trace records `planner: deterministic` |
+| Budgets | unchanged: 12 tool calls, 25 model requests, 90 s; the verifier still gates the final text |
+| Mailbox poll | `POST /api/agent/inbox/poll`, cron `INBOX_POLL_CRON` (default `*/10 * * * *`), optional `GMAIL_POLL_QUERY` |
+| Mailbox scope | unread mail from supplier addresses (`from:` OR-joined), 25 messages max, text/plain or HTML body |
+| Dedupe | Gmail message id as `externalId`; a replay returns `duplicate: true`; messages are marked read after ingest |
+| Without credentials | the poll returns `mode: "demo"` with a message; the simulator, webhook and console ingest still work |
+
+Smoke: with no Google token the poller reports `mode: "demo"`; with a token the same poll lists
+unread supplier mail and the inbox shows the classified rows. Planner behaviour was checked with a
+stubbed Gemini transport: function call → `kind: call`, premature text → forced required tool,
+required tools done → `kind: final`, transport failure → deterministic fallback, repeat burst →
+tools withdrawn.
+
+---
+
 ## Next session's first action
 
-There is no required next phase. If continuing, pick from `docs/SUBMISSION.md`: a scheduled Gmail
-mailbox poller (reuse `InboundMessage` + the classifier), multipart document upload, or multi-store
-transfer. Gate for any of them: `./scripts/verify.sh full` + `pnpm build`.
+There is no required next phase. If continuing, pick from `docs/SUBMISSION.md`: multipart document
+upload plus Telegram photo ingest, multi-store transfer, or tenant policy/RBAC. Gate for any of
+them: `./scripts/verify.sh full` + `pnpm build`.
