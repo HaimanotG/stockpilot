@@ -26,6 +26,10 @@ export interface SheetsProvider {
   readonly mode: 'real' | 'demo';
   readInventory(): Promise<InventoryRow[]>;
   readSales(): Promise<SalesRow[]>;
+  /** Overwrite the inventory snapshot. Returns the number of data rows written. */
+  writeInventory(rows: InventoryRow[]): Promise<number>;
+  /** Overwrite the sales snapshot. Returns the number of data rows written. */
+  writeSales(rows: SalesRow[]): Promise<number>;
 }
 
 export interface MailMessage {

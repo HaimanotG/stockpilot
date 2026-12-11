@@ -491,6 +491,7 @@ export interface IntegrationStatus {
   detail: string;
   accountEmail: string | null;
   lastSyncAt: string | null;
+  lastExportAt?: string | null;
 }
 
 export interface IntegrationsResponse {

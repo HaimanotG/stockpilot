@@ -57,6 +57,12 @@ export class IntegrationsController {
     return this.integrations.syncSheets();
   }
 
+  /** Push the current database snapshot back to the spreadsheet. */
+  @Post('sheets/export')
+  export() {
+    return this.integrations.exportSheets();
+  }
+
   @Post('test-email')
   testEmail(@Body() body: unknown) {
     const { to } = parseOrThrow(testEmailSchema, body, 'email');

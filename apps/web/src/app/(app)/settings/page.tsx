@@ -63,8 +63,8 @@ export default async function SettingsPage({
           </div>
           <div className="divide-y divide-line-soft">
             {integrations.integrations.map((integration: IntegrationStatus) => (
-              <div key={integration.provider} className="flex flex-wrap items-center gap-3 px-5 py-4">
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-signal">
+              <div key={integration.provider} className="flex flex-wrap items-start gap-x-4 gap-y-3 px-5 py-4">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-signal">
                   <Icon name={PROVIDER_ICON[integration.provider] ?? 'external'} className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -72,15 +72,8 @@ export default async function SettingsPage({
                     <span className="text-[12px] font-medium text-paper">{integration.label}</span>
                     <StatusBadge status={integration.status} />
                   </div>
-                  <p className="mt-0.5 max-w-md text-[11px] leading-relaxed text-muted">{integration.detail}</p>
-                  {integration.accountEmail && (
-                    <div className="mt-0.5 font-mono text-[9px] text-faint">{integration.accountEmail}</div>
-                  )}
-                  {integration.lastSyncAt && (
-                    <div className="mt-0.5 font-mono text-[9px] uppercase tracking-[0.08em] text-faint">
-                      last sync {dateTime(integration.lastSyncAt)}
-                    </div>
-                  )}
+                  <p className="mt-1 max-w-md text-[11px] leading-relaxed text-muted">{integration.detail}</p>
+                  <IntegrationMeta integration={integration} />
                 </div>
                 <IntegrationActions integration={integration} userEmail={user.email} />
               </div>
@@ -162,6 +155,30 @@ export default async function SettingsPage({
           </Link>
         </div>
       </Card>
+    </div>
+  );
+}
+
+function IntegrationMeta({ integration }: { integration: IntegrationStatus }) {
+  const items: Array<{ key: string; value: string; stamp?: boolean }> = [];
+  if (integration.accountEmail) items.push({ key: 'account', value: integration.accountEmail });
+  if (integration.lastSyncAt) {
+    items.push({ key: 'import', value: `import ${dateTime(integration.lastSyncAt)}`, stamp: true });
+  }
+  if (integration.lastExportAt) {
+    items.push({ key: 'export', value: `export ${dateTime(integration.lastExportAt)}`, stamp: true });
+  }
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[9px] text-faint">
+      {items.map((item, index) => (
+        <span key={item.key} className="flex items-center gap-x-2.5">
+          {index > 0 && <span className="h-2.5 w-px bg-line" aria-hidden="true" />}
+          <span className={item.stamp ? 'uppercase tracking-[0.08em]' : undefined}>{item.value}</span>
+        </span>
+      ))}
     </div>
   );
 }

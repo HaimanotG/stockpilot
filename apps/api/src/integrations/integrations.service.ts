@@ -12,7 +12,7 @@ import { DemoCalendarProvider, GoogleCalendarProvider } from './calendar.provide
 import { buildConsentUrl, exchangeCode, fetchAccountEmail, persistRefreshToken } from './google-oauth';
 import { DemoMailProvider, GmailProvider } from './mail.provider';
 import { createSheetsProvider } from './sheets.provider';
-import type { CalendarProvider, MailProvider, SheetsProvider } from './types';
+import type { CalendarProvider, InventoryRow, MailProvider, SalesRow, SheetsProvider } from './types';
 
 export interface IntegrationStatus {
   provider: string;
@@ -22,6 +22,25 @@ export interface IntegrationStatus {
   detail: string;
   accountEmail?: string | null;
   lastSyncAt?: Date | null;
+  lastExportAt?: string | null;
+}
+
+const LAST_EXPORT_KEY = 'sheets:lastExport';
+
+interface LastExportSnapshot {
+  [key: string]: string | number;
+  at: string;
+  inventoryRows: number;
+  salesRows: number;
+  mode: 'real' | 'demo';
+}
+
+function exportedAt(value: unknown): string | null {
+  if (value && typeof value === 'object' && 'at' in value) {
+    const at = (value as { at?: unknown }).at;
+    return typeof at === 'string' ? at : null;
+  }
+  return null;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -72,7 +91,10 @@ export class IntegrationsService implements OnModuleInit {
   }
 
   async getStatus(): Promise<IntegrationStatus[]> {
-    const rows = await this.prisma.integration.findMany();
+    const [rows, lastExport] = await Promise.all([
+      this.prisma.integration.findMany(),
+      this.prisma.setting.findUnique({ where: { key: LAST_EXPORT_KEY } }),
+    ]);
     const byProvider = new Map(rows.map((row) => [row.provider, row]));
     const sheets = this.getSheets();
     const mail = this.getMail();
@@ -99,11 +121,11 @@ export class IntegrationsService implements OnModuleInit {
       };
     };
 
-    return [
+    const statuses: IntegrationStatus[] = [
       build(
         'GOOGLE_SHEETS',
         sheets.mode,
-        'Reading inventory and sales from the configured spreadsheet.',
+        'Reads inventory and sales from the configured spreadsheet and can export the current database back to it.',
         'Seeded Postgres is standing in for the spreadsheet. Every sync is recorded; flip GOOGLE_MODE=real to read a live sheet.',
         !appConfig.google.sheetId ? 'GOOGLE_SHEET_ID is not set.' : undefined,
       ),
@@ -133,6 +155,12 @@ export class IntegrationsService implements OnModuleInit {
         lastSyncAt: null,
       },
     ];
+
+    return statuses.map((status) =>
+      status.provider === 'GOOGLE_SHEETS'
+        ? { ...status, lastExportAt: exportedAt(lastExport?.value) }
+        : status,
+    );
   }
 
   async syncSheets() {
@@ -269,6 +297,107 @@ export class IntegrationsService implements OnModuleInit {
         provider.mode === 'demo'
           ? 'Demo adapter: the seeded spreadsheet mirror is already in sync.'
           : `Synced ${productsUpserted} products and ${salesUpserted} sales rows from Google Sheets.`,
+    };
+  }
+
+  /**
+   * Pushes the current database snapshot back to the spreadsheet: products with
+   * their supplier terms, plus sales aggregated per SKU per day. The write is a
+   * full snapshot and overwrites the configured export ranges.
+   */
+  async exportSheets() {
+    const startedAt = Date.now();
+    const provider = this.getSheets();
+
+    const products = await this.prisma.product.findMany({
+      include: { supplier: true },
+      orderBy: { sku: 'asc' },
+    });
+    const inventory: InventoryRow[] = products.map((product) => ({
+      sku: product.sku,
+      name: product.name,
+      category: product.category,
+      unit: product.unit,
+      currentStock: product.currentStock,
+      unitCost: product.unitCost,
+      unitPrice: product.unitPrice,
+      packSize: product.packSize,
+      moq: product.moq,
+      supplierCode: product.supplier.code,
+      supplierName: product.supplier.name,
+      supplierEmail: product.supplier.email,
+      leadTimeDays: product.supplier.leadTimeDays,
+      minOrderValue: product.supplier.minOrderValue,
+    }));
+
+    // Multiple stores share a SKU/day row in the sheet, so aggregate before writing.
+    const sales = await this.prisma.salesRecord.findMany({
+      include: { product: { select: { sku: true } } },
+      orderBy: { date: 'asc' },
+    });
+    const round2 = (value: number) => Math.round(value * 100) / 100;
+    const perDay = new Map<string, SalesRow>();
+    for (const row of sales) {
+      const date = row.date.toISOString().slice(0, 10);
+      const key = `${row.product.sku}|${date}`;
+      const existing = perDay.get(key);
+      if (existing) {
+        existing.quantity += row.quantity;
+        existing.revenue = round2(existing.revenue + row.revenue);
+      } else {
+        perDay.set(key, {
+          sku: row.product.sku,
+          date,
+          quantity: row.quantity,
+          revenue: round2(row.revenue),
+        });
+      }
+    }
+    const salesRows = [...perDay.values()].sort(
+      (a, b) => a.date.localeCompare(b.date) || a.sku.localeCompare(b.sku),
+    );
+
+    const [inventoryRows, salesRowsWritten] = await Promise.all([
+      provider.writeInventory(inventory),
+      provider.writeSales(salesRows),
+    ]).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/insufficient authentication scopes|insufficientPermissions|PERMISSION_DENIED/i.test(message)) {
+        throw new BadRequestException(
+          'Google Sheets export needs the full "spreadsheets" scope. Reconnect Google in Settings and approve the new permission.',
+        );
+      }
+      throw error;
+    });
+
+    const durationMs = Date.now() - startedAt;
+    const snapshot: LastExportSnapshot = {
+      at: new Date().toISOString(),
+      inventoryRows,
+      salesRows: salesRowsWritten,
+      mode: provider.mode,
+    };
+
+    await this.prisma.setting.upsert({
+      where: { key: LAST_EXPORT_KEY },
+      create: { key: LAST_EXPORT_KEY, value: snapshot },
+      update: { value: snapshot },
+    });
+
+    const message =
+      provider.mode === 'demo'
+        ? 'Demo adapter: the Postgres mirror already is the sheet, so nothing was written.'
+        : `Exported ${inventoryRows} products and ${salesRowsWritten} sales rows to Google Sheets.`;
+
+    this.logger.log(message);
+
+    return {
+      mode: provider.mode,
+      inventoryRows,
+      salesRows: salesRowsWritten,
+      durationMs,
+      exportedAt: snapshot.at,
+      message,
     };
   }
 

@@ -129,6 +129,21 @@ export function IntegrationActions({
     }
   }
 
+  async function exportSheets() {
+    setPending('export');
+    setMessage(null);
+    setError(null);
+    try {
+      const result = await apiClient.post<{ message?: string }>('/integrations/sheets/export');
+      setMessage(result.message ?? 'Export finished.');
+      router.refresh();
+    } catch (caught) {
+      setError(caught instanceof ApiError ? caught.message : 'Export failed.');
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function sendTestEmail() {
     const to = testTo.trim();
     if (!to) {
@@ -160,9 +175,6 @@ export function IntegrationActions({
   if (isGoogle) {
     buttons.push({ key: 'connect', label: connected ? 'Reconnect' : 'Connect Google', run: connect });
   }
-  if (provider === 'GOOGLE_SHEETS' && connected) {
-    buttons.push({ key: 'sync', label: 'Sync now', run: syncSheets });
-  }
   if (provider === 'GMAIL' && connected) {
     buttons.push({ key: 'test', label: 'Send test email', run: sendTestEmail });
   }
@@ -170,8 +182,64 @@ export function IntegrationActions({
     buttons.push({ key: 'gemini', label: 'Check status', run: checkGemini });
   }
 
+  const feedback = (
+    <>
+      {message && (
+        <div className="flex max-w-[300px] items-start justify-end gap-1.5 text-right text-[10px] leading-relaxed text-ok">
+          <Icon name="check" className="mt-px h-3 w-3 shrink-0" />
+          <span>{message}</span>
+        </div>
+      )}
+      {error && (
+        <div className="flex max-w-[300px] items-start justify-end gap-1.5 text-right text-[10px] leading-relaxed text-critical">
+          <Icon name="alert" className="mt-px h-3 w-3 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+    </>
+  );
+
+  // Sheets gets its own compact control: the two mirror actions read as one
+  // segmented pair, and reconnect is demoted to a quiet link.
+  if (provider === 'GOOGLE_SHEETS' && connected) {
+    return (
+      <div className="ml-auto flex max-w-full flex-col items-end gap-2">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => void connect()}
+            disabled={pending !== null}
+            className="py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-faint transition-colors hover:text-paper disabled:opacity-50"
+          >
+            Reconnect
+          </button>
+          <div className="flex items-center gap-0.5 rounded-lg border border-line-soft bg-white/[0.015] p-1">
+            <button
+              onClick={() => void syncSheets()}
+              disabled={pending !== null}
+              title="Read the spreadsheet into the database"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] whitespace-nowrap text-muted transition-colors hover:bg-white/[0.05] hover:text-paper disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted"
+            >
+              <Icon name="refresh" className="h-3 w-3" />
+              {pending === 'sync' ? 'Working…' : 'Import'}
+            </button>
+            <button
+              onClick={() => void exportSheets()}
+              disabled={pending !== null}
+              title="Overwrite the spreadsheet with the current data"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] whitespace-nowrap text-muted transition-colors hover:bg-white/[0.05] hover:text-paper disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted"
+            >
+              <Icon name="arrowUpRight" className="h-3 w-3" />
+              {pending === 'export' ? 'Working…' : 'Export'}
+            </button>
+          </div>
+        </div>
+        {feedback}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div className="ml-auto flex max-w-full flex-col items-end gap-1.5">
       {provider === 'GMAIL' && connected && (
         <input
           type="email"
@@ -195,8 +263,7 @@ export function IntegrationActions({
           </button>
         ))}
       </div>
-      {message && <div className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-ok">{message}</div>}
-      {error && <div className="mt-1 max-w-[220px] text-[10px] leading-relaxed text-critical">{error}</div>}
+      {feedback}
     </div>
   );
 }

@@ -5,11 +5,12 @@ import { appConfig } from '../config/app-config';
 
 /**
  * Scopes shared by the CLI bootstrap (`google:auth`) and the in-app connect
- * button. Sheets is read-only; Gmail is send + read (read powers the future
- * mailbox poller); Calendar manages events on the configured calendar.
+ * button. Sheets is read + write (import and export); Gmail is send + read
+ * (read powers the mailbox poller); Calendar manages events on the configured
+ * calendar.
  */
 export const GOOGLE_SCOPES = [
-  'https://www.googleapis.com/auth/spreadsheets.readonly',
+  'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/gmail.send',
   'https://www.googleapis.com/auth/gmail.readonly',
   'https://www.googleapis.com/auth/calendar.events',
