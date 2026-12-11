@@ -37,24 +37,24 @@ export default async function DashboardPage() {
   return (
     <div className="space-y-5">
       {/* Signal banner */}
-      <div className="grid gap-4 xl:grid-cols-[1.65fr_1fr]">
-        <Card className="relative overflow-hidden p-6 sm:p-7">
+      <div className="grid gap-4 xl:grid-cols-[2.1fr_1fr]">
+        <Card className="relative min-w-0 overflow-hidden p-6 sm:p-9">
           <div
             className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full opacity-40 blur-3xl"
             style={{ background: 'radial-gradient(circle, rgba(216,255,79,0.18), transparent 65%)' }}
           />
           <div className="relative flex flex-wrap items-start justify-between gap-4">
-            <div className="max-w-xl">
-              <div className="mb-3 flex items-center gap-2">
+            <div className="max-w-2xl">
+              <div className="mb-4 flex items-center gap-2">
                 <span className="agent-dot h-1.5 w-1.5 rounded-full bg-signal text-signal" />
                 <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-signal">
                   Agent brief · {data.today}
                 </span>
               </div>
-              <h2 className="text-[30px] leading-[1.1] font-medium tracking-[-0.03em] text-paper sm:text-[34px]">
+              <h2 className="line-clamp-2 min-h-[2.16em] text-[34px] leading-[1.08] font-medium tracking-[-0.03em] text-paper sm:text-[42px]">
                 {headline}
               </h2>
-              <p className="mt-3 max-w-lg text-[13px] leading-relaxed text-muted">
+              <p className="mt-4 line-clamp-2 min-h-[3.25em] max-w-xl text-[14px] leading-relaxed text-muted">
                 {lastRun?.summary ??
                   `Inventory covers ${summary.coverageDays.toFixed(0)} days of demand. ${money(
                     summary.capitalRequired,
@@ -64,7 +64,7 @@ export default async function DashboardPage() {
             <RunAgentButton />
           </div>
 
-          <div className="relative mt-7 border-t border-line-soft pt-5">
+          <div className="relative mt-8 border-t border-line-soft pt-6">
             <div className="mb-3 flex items-center justify-between">
               <SectionLabel>Risk distribution</SectionLabel>
               <span className="num text-[11px] text-muted">{summary.skuCount} SKUs</span>
@@ -78,61 +78,75 @@ export default async function DashboardPage() {
           </div>
         </Card>
 
-        <Card className="flex flex-col justify-between p-5">
-          <div className="flex items-center justify-between">
+        <Card className="flex min-w-0 flex-col self-start overflow-hidden p-5">
+          <div className="flex shrink-0 items-center justify-between">
             <SectionLabel>Agent status</SectionLabel>
             <span className="inline-flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.14em] text-ok">
               <span className="h-1.5 w-1.5 rounded-full bg-ok" /> active
             </span>
           </div>
 
-          <div className="mt-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted">Next scheduled sweep</span>
-              <span className="num text-xs text-paper">07:00 daily</span>
+          <div className="mt-5 min-w-0 space-y-4">
+            <div className="flex h-5 min-w-0 items-center justify-between gap-3">
+              <span className="truncate text-xs text-muted">Next scheduled sweep</span>
+              <span className="num shrink-0 whitespace-nowrap text-xs text-paper">07:00 daily</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted">Last run</span>
-              <span className="num text-xs text-paper">
+            <div className="flex h-5 min-w-0 items-center justify-between gap-3">
+              <span className="truncate text-xs text-muted">Last run</span>
+              <span className="num shrink-0 whitespace-nowrap text-xs text-paper">
                 {lastRun ? timeShort(lastRun.startedAt) : '—'}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted">Pending approvals</span>
-              <Link href="/approvals" className="num text-xs text-signal hover:underline">
+            <div className="flex h-5 min-w-0 items-center justify-between gap-3">
+              <span className="truncate text-xs text-muted">Pending approvals</span>
+              <Link
+                href="/approvals"
+                className="num shrink-0 whitespace-nowrap text-xs text-signal hover:underline"
+              >
                 {data.approvals.pending} to review
               </Link>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted">Open purchase orders</span>
-              <Link href="/purchase-orders?open=true" className="num text-xs text-paper hover:underline">
+            <div className="flex h-5 min-w-0 items-center justify-between gap-3">
+              <span className="truncate text-xs text-muted">Open purchase orders</span>
+              <Link
+                href="/purchase-orders?open=true"
+                className="num shrink-0 whitespace-nowrap text-xs text-paper hover:underline"
+              >
                 {purchaseOrders.open} · {money(purchaseOrders.openValue, true)}
               </Link>
             </div>
-            {purchaseOrders.delayed > 0 && (
-              <div className="flex items-center justify-between rounded-lg border border-high/20 bg-high/[0.06] px-2.5 py-2">
-                <span className="inline-flex items-center gap-1.5 text-xs text-high">
-                  <Icon name="truck" className="h-3.5 w-3.5" /> Late deliveries
-                </span>
-                <span className="num text-xs text-high">{purchaseOrders.delayed}</span>
-              </div>
-            )}
+            <div className="flex h-5 min-w-0 items-center justify-between gap-3">
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs ${
+                  purchaseOrders.delayed > 0 ? 'text-high' : 'text-muted'
+                }`}
+              >
+                <Icon name="truck" className="h-3.5 w-3.5" /> Late deliveries
+              </span>
+              <span
+                className={`num shrink-0 whitespace-nowrap text-xs ${
+                  purchaseOrders.delayed > 0 ? 'text-high' : 'text-paper'
+                }`}
+              >
+                {purchaseOrders.delayed}
+              </span>
+            </div>
           </div>
 
-          <div className="mt-5 border-t border-line-soft pt-4">
+          <div className="mt-5 min-w-0 border-t border-line-soft pt-4">
             {lastRun ? (
               <Link
                 href={`/agent/runs/${lastRun.id}`}
-                className="group flex items-center justify-between text-xs text-muted transition-colors hover:text-paper"
+                className="group flex h-5 w-full min-w-0 items-center justify-between gap-3 text-xs text-muted transition-colors hover:text-paper"
               >
-                <span className="truncate">
+                <span className="min-w-0 flex-1 truncate">
                   <span className="text-faint">Last: </span>
                   {lastRun.headline ?? statusLabel(lastRun.type)}
                 </span>
                 <Icon name="arrowUpRight" className="h-3.5 w-3.5 shrink-0 text-faint group-hover:text-signal" />
               </Link>
             ) : (
-              <span className="text-xs text-faint">No agent runs yet.</span>
+              <span className="flex h-5 items-center text-xs text-faint">No agent runs yet.</span>
             )}
           </div>
         </Card>
