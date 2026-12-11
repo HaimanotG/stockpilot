@@ -14,6 +14,7 @@ import {
   type ProductExplanation,
   type SupplierEmailDraft,
 } from './ai.schemas';
+import { JSON_MAX_OUTPUT_TOKENS, thinkingConfig } from './gemini-config';
 import {
   ROUTER_SYSTEM,
   PROCUREMENT_SYSTEM,
@@ -258,9 +259,9 @@ export class AiService {
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
             temperature: 0.35,
-            maxOutputTokens: 2400,
+            maxOutputTokens: JSON_MAX_OUTPUT_TOKENS,
             responseMimeType: 'application/json',
-            ...(appConfig.gemini.model.includes('2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            ...thinkingConfig(),
           },
         };
 
@@ -287,11 +288,18 @@ export class AiService {
         }
 
         const json = (await response.json()) as GeminiResponse;
-        const text = (json.candidates?.[0]?.content?.parts ?? [])
+        const candidate = json.candidates?.[0];
+        const text = (candidate?.content?.parts ?? [])
           .map((part) => part.text ?? '')
           .join('')
           .trim();
-        if (!text) throw new Error(`Empty Gemini response (${json.candidates?.[0]?.finishReason ?? 'unknown'})`);
+        if (!text) throw new Error(`Empty Gemini response (${candidate?.finishReason ?? 'unknown'})`);
+        if (candidate?.finishReason === 'MAX_TOKENS') {
+          throw new Error(
+            `Gemini stopped at maxOutputTokens=${JSON_MAX_OUTPUT_TOKENS} (${candidate.finishReason}); ` +
+              'the JSON response was truncated',
+          );
+        }
 
         const parsed = JSON.parse(this.stripFences(text)) as unknown;
         const validated = schema.safeParse(parsed);

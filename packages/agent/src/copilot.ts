@@ -156,9 +156,21 @@ export class CopilotPlanner implements Planner {
   }
 
   async next(request: PlannerRequest): Promise<PlannerDecision> {
-    if (this.plan.clarification && this.index === 0) {
+    // Resumable: a live planner may have executed some of these tools before
+    // handing back, so skip anything already observed.
+    const executed = new Set(
+      request.history
+        .filter((step) => step.phase === 'act' && step.status === 'ok' && step.tool)
+        .map((step) => step.tool),
+    );
+
+    if (this.plan.clarification && this.index === 0 && executed.size === 0) {
       this.index += 1;
       return { kind: 'final', text: this.plan.clarification };
+    }
+
+    while (this.index < this.plan.steps.length && executed.has(this.plan.steps[this.index].tool)) {
+      this.index += 1;
     }
 
     if (this.index < this.plan.steps.length) {

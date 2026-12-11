@@ -5,7 +5,13 @@ import {
   NotFoundException,
   type MessageEvent,
 } from '@nestjs/common';
-import { CopilotPlanner, createPolicy, runAgent, type AgentStep } from '@stockpilot/agent';
+import {
+  CopilotPlanner,
+  createPolicy,
+  runAgent,
+  type AgentStep,
+  type Planner,
+} from '@stockpilot/agent';
 import {
   addDays,
   detectSupplierDelays,
@@ -16,11 +22,12 @@ import { Observable } from 'rxjs';
 import { AiService, type DailyReportInput, type SupplierEmailInput } from '../ai/ai.service';
 import { AnalysisService } from '../analysis/analysis.service';
 import { todayKey } from '../common/dates';
-import { appConfig } from '../config/app-config';
+import { appConfig, useGeminiPlanner } from '../config/app-config';
 import { IntegrationsService } from '../integrations/integrations.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgentToolsService } from '../tools/agent-tools.service';
 import { AnalysisPlanner } from './analysis-planner';
+import { GeminiPlanner } from './gemini-planner';
 
 type Trigger = 'MANUAL' | 'SCHEDULED' | 'COMMAND' | 'SYSTEM';
 
@@ -243,10 +250,13 @@ export class AgentService {
       },
     });
 
-    const planner = new CopilotPlanner({
+    const deterministic = new CopilotPlanner({
       question,
       suppliers: suppliers.map((supplier) => supplier.name),
     });
+    const planner: Planner = useGeminiPlanner()
+      ? new GeminiPlanner({ mode: 'copilot', fallback: deterministic })
+      : deterministic;
 
     try {
       const outcome = await runAgent({
@@ -278,15 +288,19 @@ export class AgentService {
           headline: outcome.text.split('. ')[0] ?? outcome.text,
           summary: outcome.text,
           stats: {
-            intent: planner.intent,
+            intent: deterministic.intent,
+            planner: planner instanceof GeminiPlanner ? planner.engine : 'deterministic',
             toolCalls: outcome.toolCalls,
             modelRequests: outcome.modelRequests,
             verified: outcome.verified,
             citations: citations.length,
           },
           plan: {
-            planner: 'deterministic-copilot',
-            intent: planner.intent,
+            planner:
+              planner instanceof GeminiPlanner
+                ? `${planner.engine}-copilot`
+                : 'deterministic-copilot',
+            intent: deterministic.intent,
             steps: outcome.steps.map((step) => ({
               sequence: step.sequence,
               phase: step.phase,
@@ -298,7 +312,7 @@ export class AgentService {
       });
 
       return {
-        intent: planner.intent,
+        intent: deterministic.intent,
         answer: outcome.text,
         verified: outcome.verified,
         citations,
@@ -349,20 +363,40 @@ export class AgentService {
       },
     });
 
-    const goal = `Daily replenishment review for ${today}`;
+    const goal =
+      budget === undefined
+        ? `Daily replenishment review for ${today}`
+        : `Daily replenishment review for ${today} with a cash budget of ${budget}`;
+
+    const deterministic = new AnalysisPlanner({ budget });
+    const planner: Planner = useGeminiPlanner()
+      ? new GeminiPlanner({
+          mode: 'analysis',
+          fallback: deterministic,
+          requiredTools: [
+            'get_portfolio_summary',
+            'draft_purchase_orders',
+            'get_open_orders',
+            'find_anomalies',
+          ],
+        })
+      : deterministic;
 
     try {
       const outcome = await runAgent({
         runId: run.id,
         goal,
         registry: this.tools.registry(),
-        planner: new AnalysisPlanner({ budget }),
+        planner,
         policy: createPolicy(),
         level: 2,
         onStep: (step) => this.recordStep(run.id, step),
         fallback: ({ reason }) =>
           `The run stopped before a verified brief (${reason}). The drafts from the completed steps are still available for review.`,
       });
+
+      const plannerLabel =
+        planner instanceof GeminiPlanner ? planner.engine : 'deterministic';
 
       const draft = lastResult(outcome.steps, 'draft_purchase_orders') as
         | {
@@ -391,6 +425,7 @@ export class AgentService {
           headline: outcome.text.split('. ')[0] ?? outcome.text,
           summary: outcome.text,
           stats: {
+            planner: plannerLabel,
             toolCalls: outcome.toolCalls,
             modelRequests: outcome.modelRequests,
             verified: outcome.verified,
@@ -406,7 +441,7 @@ export class AgentService {
             approvalId,
           },
           plan: {
-            planner: 'deterministic-replenishment',
+            planner: `${plannerLabel}-replenishment`,
             toolCalls: outcome.toolCalls,
             steps: outcome.steps.map((step) => ({
               sequence: step.sequence,

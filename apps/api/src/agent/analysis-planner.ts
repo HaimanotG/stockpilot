@@ -37,6 +37,17 @@ export class AnalysisPlanner implements Planner {
   }
 
   async next(request: PlannerRequest): Promise<PlannerDecision> {
+    // Resumable: when a live planner ran some steps before handing back to this
+    // fallback, skip the tools already observed so the run does not repeat them.
+    const executed = new Set(
+      request.history
+        .filter((step) => step.phase === 'act' && step.status === 'ok' && step.tool)
+        .map((step) => step.tool),
+    );
+    while (this.index < this.steps.length && executed.has(this.steps[this.index].tool)) {
+      this.index += 1;
+    }
+
     if (this.index < this.steps.length) {
       const step = this.steps[this.index];
       this.index += 1;

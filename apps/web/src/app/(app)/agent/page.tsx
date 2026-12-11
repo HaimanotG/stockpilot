@@ -26,8 +26,8 @@ export default async function AgentPage() {
           <SectionLabel>Autonomy</SectionLabel>
           <h2 className="mt-1 text-lg font-medium tracking-[-0.02em] text-paper">The agent, on the record</h2>
           <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted">
-            Every run is logged event by event. Gemini interprets intent and writes prose; the deterministic
-            engine computes every number, then the run pauses for approval.
+            Every run is logged event by event. With a Gemini key the model chooses the tools; the
+            deterministic engine computes every number, then the run pauses for approval.
           </p>
         </div>
         <div className="flex items-center gap-2">

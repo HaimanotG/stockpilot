@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { round2 } from '@stockpilot/core';
 import { z } from 'zod';
 import { appConfig } from '../config/app-config';
+import { JSON_MAX_OUTPUT_TOKENS, thinkingConfig } from '../ai/gemini-config';
 import { parseOrThrow } from '../common/zod';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReceivingService } from './receiving.service';
@@ -281,9 +282,9 @@ export class DocumentService {
           ],
           generationConfig: {
             temperature: 0,
-            maxOutputTokens: 2400,
+            maxOutputTokens: JSON_MAX_OUTPUT_TOKENS,
             responseMimeType: 'application/json',
-            ...(appConfig.gemini.model.includes('2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            ...thinkingConfig(),
           },
         }),
         signal: AbortSignal.timeout(30_000),
