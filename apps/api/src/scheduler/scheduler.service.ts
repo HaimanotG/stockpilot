@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { AgentService } from '../agent/agent.service';
+import { GmailInboxService } from '../agent/gmail-inbox.service';
 import { appConfig } from '../config/app-config';
+import { IntegrationsService } from '../integrations/integrations.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -16,6 +18,8 @@ export class SchedulerService {
   constructor(
     private readonly agent: AgentService,
     private readonly prisma: PrismaService,
+    private readonly gmail: GmailInboxService,
+    private readonly integrations: IntegrationsService,
   ) {}
 
   /** Scheduled runs have no request user, so sign emails as the workspace owner. */
@@ -47,6 +51,40 @@ export class SchedulerService {
     }
     this.logger.log('Starting scheduled daily inventory analysis.');
     await this.runDailyAnalysis();
+  }
+
+  /** Read the supplier mailbox every ten minutes and feed the triage queue. */
+  @Cron(process.env.INBOX_POLL_CRON || '*/10 * * * *', {
+    name: 'inbox-poll',
+    timeZone: process.env.SCHEDULER_TIMEZONE || 'Africa/Addis_Ababa',
+  })
+  async inboxPoll(): Promise<void> {
+    if (!appConfig.scheduler.enabled || !appConfig.inboxPoll.enabled) return;
+    try {
+      const result = await this.gmail.poll();
+      if (result.ingested > 0 || result.errors.length > 0) {
+        this.logger.log(
+          `Gmail poll: ${result.message}${result.errors.length ? ` (${result.errors.length} error(s))` : ''}`,
+        );
+      }
+    } catch (error) {
+      this.logger.error('Gmail inbox poll failed', error as Error);
+    }
+  }
+
+  /** Optional: push the database back to the spreadsheet (off unless enabled). */
+  @Cron(process.env.SHEETS_EXPORT_CRON || '30 7 * * *', {
+    name: 'sheets-export',
+    timeZone: process.env.SCHEDULER_TIMEZONE || 'Africa/Addis_Ababa',
+  })
+  async sheetsExport(): Promise<void> {
+    if (!appConfig.scheduler.enabled || !appConfig.sheetsExport.enabled) return;
+    try {
+      const result = await this.integrations.exportSheets();
+      this.logger.log(`Sheets export: ${result.message}`);
+    } catch (error) {
+      this.logger.error('Scheduled sheets export failed', error as Error);
+    }
   }
 
   @Cron('0 9 * * *', { name: 'supplier-followup', timeZone: process.env.SCHEDULER_TIMEZONE || 'Africa/Addis_Ababa' })
@@ -88,5 +126,14 @@ export class SchedulerService {
       this.logger.error('Scheduled supplier follow-up failed', error as Error);
       throw error;
     }
+  }
+
+  async runInboxPoll() {
+    return this.gmail.poll();
+  }
+
+  /** Shared entry point for the HTTP trigger and the in-process cron. */
+  async runSheetsExport() {
+    return this.integrations.exportSheets();
   }
 }
