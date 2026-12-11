@@ -47,7 +47,8 @@ if [ "$MODE" = "full" ]; then
 
   say "db: schema drift check"
   pnpm --filter @stockpilot/api exec dotenv -e ../../.env -- prisma validate >/dev/null || fail "prisma schema invalid"
-  pnpm --filter @stockpilot/api exec dotenv -e ../../.env -- prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code >/dev/null 2>&1 || fail "database schema drifted from prisma/schema.prisma (run: pnpm db:push)"
+  # Prisma 7 removed --from-schema-datasource / --to-schema-datamodel.
+  pnpm --filter @stockpilot/api exec dotenv -e ../../.env -- prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code >/dev/null 2>&1 || fail "database schema drifted from prisma/schema.prisma (run: pnpm db:push)"
 fi
 
 printf '\n\033[32m✓ %s gate passed\033[0m\n' "$MODE"
